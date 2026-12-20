@@ -1,17 +1,21 @@
 from __future__ import annotations
 
+__all__ = ["MessageHistory"]
+
+
 import argparse
-from asyncio import Runner
-from re import M
-from tabnanny import filename_only
-from typing import TYPE_CHECKING, Annotated, Any, Iterable, Self
+from cmath import log
+from collections.abc import Iterable
+from typing import Annotated, Any, Self
 from zipfile import error
 
-from annotated_types import T
-from pydantic_core.core_schema import ArgumentsV3Schema
+from fastapi import APIRouter, FastAPI, File, UploadFile
 
-from fastapi import File, UploadFile
-from fastapi import APIRouter
+app = FastAPI()
+
+@app.get("/")
+def read_root():
+    return {"Hello": "World"}
 
 router = APIRouter()
 
@@ -30,7 +34,7 @@ async def create_upload_file(
 
 import logging
 
-logging.debug(f"msg")
+logging.debug("msg")
 
 class MessageHistory:
     def __init__(self, system_prompt=None):
@@ -193,12 +197,8 @@ class MessageHistory:
 
 app = FastAPI()
 
-@app.get("/")
-def read_root():
-    return {"Hello": "World"}
 
-ALLOWED_FUNCTIONS = [__locals__.__getitem__, __locals__.__getattr__, __locals__.__getattribute__, MessageHistory.__methods__.__all__, MessageHistory.__methods__.__getitem__]
-
+ALLOWED_FUNCTIONS = [globals()[name] for name in globals() if callable(globals()[name])]
 
 def _check_parse_args(func, args, kwargs) -> bool | int:
     """Checks and handles errors, helper for parse_args function."""
@@ -207,7 +207,7 @@ def _check_parse_args(func, args, kwargs) -> bool | int:
         result = True
 
     except TypeError as e:
-        logging.error(f"TypeError: {e}")
+        logging.getLogger().error(f"TypeError: {e}")
         result = False
 
     return result
@@ -377,15 +377,10 @@ class HistoryManager(MessageHistory):
         print(text, file=sys.stderr)
 
     # Write text to file and stdout
-    def _write_output_(self, text, output_file=self._get_output_file_()):
-        if output_file == self._get_output_file_():
-            try:
-                with open(output_file, 'w') as f:
-                    f.write(text)
-            except Exception as e:
-                print(f"Error writing to file: {e}")
-        else:
-            # Here's where this class will start to throw exceptions. Translation: the limit of gracefullly handling file operations has met or exceeded the scope of this module's intended use. If output_file is not the default (which = self._get_output_file_()), we assume the caller knows what they're doing and will handle exceptions themselves.
+    def _write_output_(self, text, output_file=None):
+        if output_file is None:
+            output_file = self._get_output_file_()
+        if output_file is not None:
             try:
                 with open(output_file, 'w') as f:
                     f.write(text)
@@ -408,13 +403,13 @@ class HistoryManager(MessageHistory):
                 os.makedirs(save_path)
             except FileNotFoundError:
                 # logs error and creates directory
-                log NotADirectoryError(f"{save_path} is not a directory")
+                log.error(f"{save_path} is not a directory")
             except Exception as e:
                 # logs error
-                log e
+                log.error(e)
             else:
                 # logs success
-                log f"Directory {save_path} created"
+                log.info(f"Directory {save_path} created")
         if self.filename:
             file_path = "/".join([save_path.rstrip("/"), self.filename])
         if file_path:
@@ -437,6 +432,9 @@ class HistoryManager(MessageHistory):
             print(f"{name}={['OK' if var else 'N/A'][0]} color={color}")
         print()
 
+
+    # Only run the main block if this module is being run as a standalone script
+    # If this module is imported, the main block will not be executed
 if __name__ == "__main__":
     """
     This module is not intended to be used as a standalone script, except for debugging and testing purposes. This main block prompts the user to enter a file path and loads the message history from the file.
@@ -474,7 +472,7 @@ if __name__ == "__main__":
     """
     # Parse command line arguments
     import argparse
-    from os import environ
+
     # Add .env file support
     from dotenv import load_dotenv
 
@@ -576,7 +574,7 @@ if __name__ == "__main__":
             func, args, kwargs = parse_user_input(user_input)
             if func is None or args is None or kwargs is None:
                 print(f"Failed to parse input: {user_input}")
-                print(f"Help: Expected format: <func> <args> <kwargs>. Separate args and kwargs with spaces. Use quotes for string arguments. Use ',' to separate multiple args/kwargs. kwargs must be in the format 'key=value'. If a value contains a comma, use quotes around it. If you still have issues, ask google, siri or alexa: 'Order me Python for Everybody' Bill (too): Gates. enter exit to quit")
+                print("Help: Expected format: <func> <args> <kwargs>. Separate args and kwargs with spaces. Use quotes for string arguments. Use ',' to separate multiple args/kwargs. kwargs must be in the format 'key=value'. If a value contains a comma, use quotes around it. If you still have issues, ask google, siri or alexa: 'Order me Python for Everybody' Bill (too): Gates. enter exit to quit")
                 continue
 
 
