@@ -42,9 +42,20 @@ else:
     handler.setFormatter(formatter)
     logger.addHandler(handler)
 
-_log_file = os.environ.get("LOG_FILE")
-if _log_file:
+DEFAULT_LOG_FILE = "message_history.log"
+_raw_log_file = os.environ.get("LOG_FILE")
+if _raw_log_file is None:
+    _log_file: str | None = DEFAULT_LOG_FILE
+elif _raw_log_file.strip().lower() in {"", "none", "false", "off", "0"}:
+    _log_file = None
+else:
+    _log_file = _raw_log_file.strip()
+
+if _log_file and not any(isinstance(h, logging.FileHandler) for h in logger.handlers):
     try:
+        _log_parent = os.path.dirname(_log_file)
+        if _log_parent:
+            os.makedirs(_log_parent, exist_ok=True)
         _file_handler = logging.FileHandler(_log_file, encoding="utf-8")
         _file_handler.setFormatter(formatter)
         logger.addHandler(_file_handler)

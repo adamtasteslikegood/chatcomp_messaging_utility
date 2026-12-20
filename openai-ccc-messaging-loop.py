@@ -7,6 +7,13 @@ from typing import Any
 
 from openai import AsyncOpenAI
 
+try:
+    from dotenv import load_dotenv
+
+    load_dotenv()
+except Exception as env_err:  # noqa: BLE001
+    print(f"Warning: failed to load .env: {env_err}", file=sys.stderr)
+
 from message_history import (
     MessageHistory,
     MessageHistoryManager,
@@ -14,13 +21,6 @@ from message_history import (
     fail_open_wrapper,
     logger,
 )
-
-try:
-    from dotenv import load_dotenv
-
-    load_dotenv()
-except Exception as env_err:  # noqa: BLE001
-    fail_open(env_err, traceback.format_exc(), context="load_dotenv")
 
 
 CHAT_COMPLETIONS_URL = os.environ.get("CHAT_COMPLETIONS_URL", "https://inference.hetzner.com/v1")
