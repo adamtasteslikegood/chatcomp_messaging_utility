@@ -1,21 +1,86 @@
 from __future__ import annotations
 
-__all__ = ["MessageHistory"]
+__all__ = ["MessageHistory", "MessageHistoryManager"]
 
 
 import argparse
+import logging
+import sys
+import traceback
 from cmath import log
 from collections.abc import Iterable
-from typing import Annotated, Any, Self
+from typing import Annotated, Any
 from zipfile import error
 
+import uvicorn
 from fastapi import APIRouter, FastAPI, File, UploadFile
+from starlette.exceptions import HTTPException
+
+logger = logging.getLogger(__name__)
+logger.setLevel(logging.DEBUG)
+# set time format
+formatter = logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
+logger.handlers[0].setFormatter(formatter)
+
+
+logger.debug("msg")
+
+### Fail Open: If a module is not available, use a default implementation
+#  Also if a class method is either not available or fails, use a default implementation
+#  Or print Exception as e and Traceback as tb as tb.print_exc() or str(e) too stderr and
+# allow the program to continue/reraise the exception
+#
+def fail_open(e: Exception, tb: Any):
+    print(f"Exception: {e}, Traceback: {tb}", file=sys.stderr)
+
+    logger.error(f"Exception: {e}, Traceback: {tb}")
+
+    # try to continue including when not inside a loop or generator or a try except block
+    try:
+        pass # only if inside a loop or generator or a try except block
+    except Exception as e:  # noqa: E722
+        logger.error(f"Exception: {e}, Traceback: {tb}")
+
+    else:
+        try:
+            return
+        except Exception as e:  # noqa: BLE001
+            logger.error(f"Exception: {e}, Traceback: {tb}")
+    finally:
+        try:
+            pass # only if the previous try except blocks did not raise an exception
+        except Exception as e:
+            print(f"Exception: {e}", file=sys.stderr)
+            raise e
+            print(f"Traceback: {traceback.print_exc()}", file=sys.stderr)
+            print("Fail_open ran and raised an exception anyhow. Exiting.")
+            sys.exit(10)
+
+# wrapper for our fail_open function
+def fail_open_wrapper(e: Exception, tb: Any):
+    fail_open(e, tb)
+
+
+# Ok now lets overload the default exception handler so our exceptions are logged and formatted consistently, and our Fail_open calls are handled gracefully even when exceptions are raised
+# This ensures that our application remains stable and continues to function even when unexpected errors occur
+# For example, if a file cannot be opened, we catch the exception and log it, rather than letting the application crash
+# This way, we can recover from errors and continue running, rather than crashing
+
+ExceptionHandler = HTTPException(fail_open=fail_open_wrapper)
+
+# now for when were not running fastapi app or starlette
+# we can still use the exception handler to log and format exceptions consistently
+
 
 app = FastAPI()
+app.add_exception_handler(Exception, ExceptionHandler)
 
 @app.get("/")
 def read_root():
     return {"Hello": "World"}
+
+if __name__ == "__main__":
+    uvicorn.run(app, host="0.0.0.0", port=8080)
 
 router = APIRouter()
 
@@ -32,12 +97,9 @@ async def create_upload_file(
     # contents = await file.read()
     return {"filename": file.filename, "content_type": file.content_type}
 
-import logging
-
-logging.debug("msg")
 
 class MessageHistory:
-    def __init__(self, system_prompt=None):
+    def __init__(self, system_prompt: str | None = None):
         if system_prompt is not None:
             self.history = [{"role": "system", "content": system_prompt}]
         else:
@@ -48,41 +110,58 @@ class MessageHistory:
                 }
             ]
 
-    def add_message(self, role, content):
+    def add_message(self, role: str, content: str):
         self.history.append({"role": role, "content": content})
 
-    def get_history(self):
+    def get_history(self) -> list[dict[str, str]]:
         return self.history
 
     def clear_history(self):
         self.history = []
 
-    def get_last_message(self):
+    def get_last_message(self) -> dict[str, str] | None:
         return self.history[-1] if self.history else None
 
-    def get_message_count(self):
+    def __getitem__(self, index):
+        return self.get_message_by_index(index)
+
+    def __index__(self, item):
+        return self.history.index(item)
+
+    def get_message_count(self) -> int:
         return len(self.history)
 
-    def get_message_by_index(self, index):
+    def __len__(self) -> int:
+        return self.get_message_count()
+
+    def __delitem__(self, msg):
+        if msg in self.history:
+            self.history.remove(msg)
+        else:
+            raise IndexError("Message not found")
+
+    def get_messages(self) -> list[dict[str, str]]:
+        return self.history
+
+    def get_messages_by_role(self, role: str) -> list[dict[str, str]]:
+        return [msg for msg in self.history if msg["role"] == role]
+
+    def get_message_by_index(self, index: int) -> dict[str, str] | None:
         return self.history[index] if 0 <= index < len(self.history) else None
 
-    def remove_message_by_index(self, index):
+    def remove_message_by_index(self, index: int) -> bool:
         if 0 <= index < len(self.history):
             self.history.pop(index)
             return True
         return False
 
-    def get_messages_by_role(self, role):
-        return [msg for msg in self.history if msg["role"] == role]
+    def get_system_message(self) -> dict[str, str] | None:
+        return self.get_messages_by_role("system")[0] if self.get_messages_by_role("system") else None
 
-    def get_system_message(self):
-        return self.get_messages_by_role("system")
-
-    def set_system_message(self, content):
+    def set_system_message(self, content: str) -> None:
         for msg in self.get_messages_by_role("system"):
-            self.remove_message_by_index(msg)
+            self.__delitem__(msg)
         self.add_message("system", content)
-        return self.history
 
     def debug_print(self):
         print(self.history)
@@ -118,11 +197,7 @@ class MessageHistory:
             f"{[f'role: {message['role']}, content: {message['content']}' for message in self.history]}"
         )
 
-    def __len__(self) -> int:
-        return self.get_message_count()
 
-    def __getitem__(self, index):
-        return self.get_message_by_index(index)
 
     def __setitem__(self, index, value):
         if 0 <= index < len(self.history):
@@ -130,11 +205,6 @@ class MessageHistory:
         else:
             raise IndexError("Index out of range")
 
-    def __delitem__(self, index):
-        if 0 <= index < len(self.history):
-            del self.history[index]
-        else:
-            raise IndexError("Index out of range")
 
     def __contains__(self, item):
         return item in self.history
@@ -187,8 +257,30 @@ class MessageHistory:
     def __dir__(self) -> Iterable[str]:
         return super().__dir__()
 
-    def __new__(cls) -> Self:
-        return super().__new__(cls)
+    def __delattr__(self, name: str, /) -> None:
+        return super().__delattr__(name)
+
+
+    def log_message(self, message: str) -> None:
+        logger.debug(message)
+
+    def log_error(self, message: str) -> None:
+        logger.error(message)
+
+    def log_info(self, message: str) -> None:
+        logger.info(message)
+
+    def log_exception(self, message: str) -> None:
+        logger.exception(message)
+
+    def log_warning(self, message: str) -> None:
+        logger.warning(message)
+
+    def log_debug(self, message: str) -> None:
+        logger.debug(message)
+
+    def log_critical(self, message: str) -> None:
+        logger.critical(message)
 
 # Helper functions for dealing with arguments and kwargsr
 ## Constants
@@ -272,9 +364,8 @@ Extends MessageHistory to provide functionality for exporting and managing messa
         Clear history.
         Debug print history.
         Log history.
-
 """
-class HistoryManager(MessageHistory):
+class MessageHistoryManager(MessageHistory):
     def __init__(self, message_history: MessageHistory):
         super().__init__(message_history)
         self.message_history = message_history
@@ -509,7 +600,7 @@ if __name__ == "__main__":
                 manager.add_message("user", line.strip())
         manager.debug_print()
         if args.output_file:
-            manager.write_ou
+            manager.write_output()
             manager.save_history_to_file(args.output_file)
 
             manager._write_error_("Error: output file must be specified when loading from file")
