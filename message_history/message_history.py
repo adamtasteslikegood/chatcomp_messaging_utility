@@ -1,86 +1,147 @@
 from __future__ import annotations
 
-__all__ = ["MessageHistory", "MessageHistoryManager"]
+__all__ = [
+    "MessageHistory",
+    "MessageHistoryManager",
+    "fail_open",
+    "fail_open_wrapper",
+    "logger",
+]
 
 
 import argparse
+from collections.abc import Iterable
+from functools import wraps
+import inspect
+import json
 import logging
+import os
 import sys
 import traceback
-from cmath import log
-from collections.abc import Iterable
 from typing import Annotated, Any
-from zipfile import error
 
 import uvicorn
 from fastapi import APIRouter, FastAPI, File, UploadFile
-from starlette.exceptions import HTTPException
+from starlette.responses import JSONResponse
+
+
+def _resolve_log_level(level_name: str | None) -> int:
+    if not level_name:
+        return logging.INFO
+    return getattr(logging, level_name.upper(), logging.INFO)
+
 
 logger = logging.getLogger(__name__)
-logger.setLevel(logging.DEBUG)
-# set time format
+logger.setLevel(_resolve_log_level(os.environ.get("LOG_LEVEL", "INFO")))
+logger.propagate = False
 formatter = logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
-logger.handlers[0].setFormatter(formatter)
+if logger.handlers:
+    logger.handlers[0].setFormatter(formatter)
+else:
+    handler = logging.StreamHandler(sys.stderr)
+    handler.setFormatter(formatter)
+    logger.addHandler(handler)
 
+_log_file = os.environ.get("LOG_FILE")
+if _log_file:
+    try:
+        _file_handler = logging.FileHandler(_log_file, encoding="utf-8")
+        _file_handler.setFormatter(formatter)
+        logger.addHandler(_file_handler)
+    except OSError as _log_err:
+        print(f"Warning: could not attach log file '{_log_file}': {_log_err}", file=sys.stderr)
 
-logger.debug("msg")
+# Alias so existing `log.error(...)` / `log.info(...)` calls use the module logger
+log = logger
+
 
 ### Fail Open: If a module is not available, use a default implementation
 #  Also if a class method is either not available or fails, use a default implementation
-#  Or print Exception as e and Traceback as tb as tb.print_exc() or str(e) too stderr and
-# allow the program to continue/reraise the exception
-#
-def fail_open(e: Exception, tb: Any):
-    print(f"Exception: {e}, Traceback: {tb}", file=sys.stderr)
-
-    logger.error(f"Exception: {e}, Traceback: {tb}")
-
-    # try to continue including when not inside a loop or generator or a try except block
+#  Or print Exception as e and Traceback as tb as tb.print_exc() or str(e) to stderr and
+#  allow the program to continue
+def fail_open(
+    e: Exception,
+    tb: Any = None,
+    *,
+    context: str = "",
+    default: Any = None,
+) -> Any:
+    """Log an exception and traceback to stderr/logger and fail open by returning `default`."""
     try:
-        pass # only if inside a loop or generator or a try except block
-    except Exception as e:  # noqa: E722
-        logger.error(f"Exception: {e}, Traceback: {tb}")
+        if tb is None:
+            formatted_tb = "".join(traceback.format_exception(type(e), e, e.__traceback__)).strip()
+        elif isinstance(tb, str):
+            formatted_tb = tb.strip()
+        else:
+            formatted_tb = "".join(traceback.format_exception(type(e), e, tb)).strip()
 
-    else:
-        try:
-            return
-        except Exception as e:  # noqa: BLE001
-            logger.error(f"Exception: {e}, Traceback: {tb}")
-    finally:
-        try:
-            pass # only if the previous try except blocks did not raise an exception
-        except Exception as e:
-            print(f"Exception: {e}", file=sys.stderr)
-            raise e
-            print(f"Traceback: {traceback.print_exc()}", file=sys.stderr)
-            print("Fail_open ran and raised an exception anyhow. Exiting.")
-            sys.exit(10)
+        prefix = f"[{context}] " if context else ""
+        message = f"{prefix}Fail-open caught {type(e).__name__}: {e}"
+        if formatted_tb and formatted_tb != "NoneType: None":
+            message = f"{message}\n{formatted_tb}"
 
-# wrapper for our fail_open function
-def fail_open_wrapper(e: Exception, tb: Any):
-    fail_open(e, tb)
+        if logger.handlers:
+            logger.error(message)
+        else:
+            print(message, file=sys.stderr)
+    except Exception as inner_err:  # noqa: BLE001
+        print(f"fail_open internal logging error: {inner_err} (original: {e})", file=sys.stderr)
+    return default
 
 
-# Ok now lets overload the default exception handler so our exceptions are logged and formatted consistently, and our Fail_open calls are handled gracefully even when exceptions are raised
-# This ensures that our application remains stable and continues to function even when unexpected errors occur
-# For example, if a file cannot be opened, we catch the exception and log it, rather than letting the application crash
-# This way, we can recover from errors and continue running, rather than crashing
+def fail_open_wrapper(
+    target: Any = None,
+    tb: Any = None,
+    *,
+    context: str = "",
+    default: Any = None,
+) -> Any:
+    """Fail-open error handler usable both directly (`fail_open_wrapper(exc, tb)`)
+    and as a sync/async decorator (`@fail_open_wrapper` or `@fail_open_wrapper(default=...)`).
+    """
+    if isinstance(target, Exception):
+        return fail_open(target, tb, context=context, default=default)
 
-ExceptionHandler = HTTPException(fail_open=fail_open_wrapper)
+    def _decorate(func):
+        func_context = context or getattr(func, "__qualname__", getattr(func, "__name__", "callable"))
+        if inspect.iscoroutinefunction(func):
+            @wraps(func)
+            async def _async_wrapped(*args, **kwargs):
+                try:
+                    return await func(*args, **kwargs)
+                except Exception as exc:  # noqa: BLE001
+                    return fail_open(exc, traceback.format_exc(), context=func_context, default=default)
 
-# now for when were not running fastapi app or starlette
-# we can still use the exception handler to log and format exceptions consistently
+            return _async_wrapped
+
+        @wraps(func)
+        def _sync_wrapped(*args, **kwargs):
+            try:
+                return func(*args, **kwargs)
+            except Exception as exc:  # noqa: BLE001
+                return fail_open(exc, traceback.format_exc(), context=func_context, default=default)
+
+        return _sync_wrapped
+
+    if callable(target):
+        return _decorate(target)
+    return _decorate
+
+
+async def ExceptionHandler(request: Any, exc: Exception) -> JSONResponse:
+    """FastAPI/Starlette exception handler that logs via fail_open and returns a 500 JSON response."""
+    fail_open(exc, context=f"HTTP {getattr(request, 'url', '')}")
+    return JSONResponse(status_code=500, content={"detail": str(exc)})
 
 
 app = FastAPI()
 app.add_exception_handler(Exception, ExceptionHandler)
 
+
 @app.get("/")
 def read_root():
     return {"Hello": "World"}
 
-if __name__ == "__main__":
-    uvicorn.run(app, host="0.0.0.0", port=8080)
 
 router = APIRouter()
 
@@ -161,7 +222,7 @@ class MessageHistory:
     def set_system_message(self, content: str) -> None:
         for msg in self.get_messages_by_role("system"):
             self.__delitem__(msg)
-        self.add_message("system", content)
+        self.history.insert(0, {"role": "system", "content": content})
 
     def debug_print(self):
         print(self.history)
@@ -261,8 +322,17 @@ class MessageHistory:
         return super().__delattr__(name)
 
 
-    def log_message(self, message: str) -> None:
-        logger.debug(message)
+    def log_message(self, message: Any) -> None:
+        logger.info("Message: %s", message)
+
+    def log_messages(self) -> None:
+        messages = self.get_messages()
+        logger.info("Logging %d message(s) in history:", len(messages))
+        for idx, msg in enumerate(messages):
+            logger.info("[%d] %s", idx, msg)
+
+    def count_messages(self) -> int:
+        return self.get_message_count()
 
     def log_error(self, message: str) -> None:
         logger.error(message)
@@ -366,11 +436,22 @@ Extends MessageHistory to provide functionality for exporting and managing messa
         Log history.
 """
 class MessageHistoryManager(MessageHistory):
-    def __init__(self, message_history: MessageHistory):
-        super().__init__(message_history)
-        self.message_history = message_history
+    def __init__(self, message_history: MessageHistory | None = None):
+        self.message_history = message_history if message_history is not None else MessageHistory()
         self.file_extension = ".json"
         self.filename = None
+
+    @property
+    def history(self) -> list[dict[str, str]]:
+        return self.message_history.history
+
+    @history.setter
+    def history(self, value: list[dict[str, str]]) -> None:
+        self.message_history.history = value
+
+    def __del__(self):
+        # Do not clear the underlying MessageHistory when manager is garbage collected
+        pass
 
     # Helper methods
     def _export_history_(self):
@@ -434,16 +515,24 @@ class MessageHistoryManager(MessageHistory):
     def _get_filename_(self):
         return self.filename
 
-    # Save the history to a file in raw message format
-    def _save_history_to_file_(self, file_path):
-        with open(file_path, 'w') as f:
-            f.write(str(self.message_history.get_history()))
+    # Save the history to a file in JSON message format
+    def _save_history_to_file_(self, file_path: str):
+        parent_dir = os.path.dirname(file_path)
+        if parent_dir:
+            os.makedirs(parent_dir, exist_ok=True)
+        with open(file_path, "w", encoding="utf-8") as f:
+            json.dump(self.message_history.get_history(), f, indent=2, ensure_ascii=False)
+        logger.info("Saved %d message(s) to %s", self.count_messages(), file_path)
         return self
 
-    # Load the history from a file in raw message format (same format as saved)
-    def _load_history_from_file_(self, file_path):
-        with open(file_path, 'r') as f:
-            self.message_history.history = eval(f.read())
+    def save_messages_to_file(self, file_path: str = "messages.json"):
+        """Public alias to save the managed message history as JSON."""
+        return self._save_history_to_file_(file_path)
+
+    # Load the history from a file in JSON format
+    def _load_history_from_file_(self, file_path: str):
+        with open(file_path, "r", encoding="utf-8") as f:
+            self.message_history.history = json.load(f)
         return self
 
     def _set_output_file_(self, file_path):

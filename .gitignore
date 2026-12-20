@@ -6,3 +6,4 @@ euro-flash-example2 2.py
 scratch.py
 .zed/settings.json
 message_history/__pycache__/
+__pycache__/
