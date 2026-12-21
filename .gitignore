@@ -5,3 +5,4 @@ euro-flash-example2 2.py
 .envrc
 scratch.py
 .zed/settings.json
+.DS_Store
