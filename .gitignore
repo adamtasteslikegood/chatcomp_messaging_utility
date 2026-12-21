@@ -7,3 +7,4 @@ scratch.py
 .zed/settings.json
 message_history/__pycache__/
 __pycache__/
+.DS_Store
