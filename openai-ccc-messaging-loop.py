@@ -17,11 +17,9 @@ except Exception as env_err:  # noqa: BLE001
 from message_history import (
     MessageHistory,
     MessageHistoryManager,
-    fail_open,
     fail_open_wrapper,
     logger,
 )
-
 
 CHAT_COMPLETIONS_URL = os.environ.get("CHAT_COMPLETIONS_URL", "https://inference.hetzner.com/v1")
 DEFAULT_MODEL = os.environ.get("MODEL", "zai-org/GLM-5.3-Flash")
@@ -45,7 +43,7 @@ async def await_first_response_dots(
         try:
             await asyncio.wait_for(first_response_event.wait(), timeout=interval_ms / 1000)
             break
-        except asyncio.TimeoutError:
+        except TimeoutError:
             time_till_response += interval_ms
     return time_till_response
 
@@ -140,7 +138,7 @@ async def handle_streaming_response(
             chunks.append(content)
             print(content, end="", flush=True)
 
-    except asyncio.TimeoutError as e:
+    except TimeoutError as e:
         await _stop_dot_task(first_response_event, dot_task)
         print(f"\nTimeout: no response from assistant after {timeout_seconds:.1f} seconds.")
         fail_open_wrapper(e, traceback.format_exc(), context="handle_streaming_response:timeout")
@@ -266,7 +264,7 @@ async def create_chat_completion(
             ),
             timeout=timeout_seconds,
         )
-    except asyncio.TimeoutError as e:
+    except TimeoutError as e:
         await _stop_dot_task(first_response_event, dot_task)
         print(f"\nTimeout: no response from assistant after {timeout_seconds:.1f} seconds.")
         fail_open_wrapper(e, traceback.format_exc(), context="create_chat_completion:timeout")

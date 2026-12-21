@@ -10,17 +10,16 @@ __all__ = [
 
 
 import argparse
-from collections.abc import Iterable
-from functools import wraps
 import inspect
 import json
 import logging
 import os
 import sys
 import traceback
+from collections.abc import Iterable
+from functools import wraps
 from typing import Annotated, Any
 
-import uvicorn
 from fastapi import APIRouter, FastAPI, File, UploadFile
 from starlette.responses import JSONResponse
 
