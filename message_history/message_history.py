@@ -1,17 +1,157 @@
 from __future__ import annotations
 
+__all__ = [
+    "MessageHistory",
+    "MessageHistoryManager",
+    "fail_open",
+    "fail_open_wrapper",
+    "logger",
+]
+
+
 import argparse
-from asyncio import Runner
-from re import M
-from tabnanny import filename_only
-from typing import TYPE_CHECKING, Annotated, Any, Iterable, Self
-from zipfile import error
+import inspect
+import json
+import logging
+import os
+import sys
+import traceback
+from collections.abc import Iterable
+from functools import wraps
+from typing import Annotated, Any
 
-from annotated_types import T
-from pydantic_core.core_schema import ArgumentsV3Schema
+from fastapi import APIRouter, FastAPI, File, UploadFile
+from starlette.responses import JSONResponse
 
-from fastapi import File, UploadFile
-from fastapi import APIRouter
+
+def _resolve_log_level(level_name: str | None) -> int:
+    if not level_name:
+        return logging.INFO
+    return getattr(logging, level_name.upper(), logging.INFO)
+
+
+logger = logging.getLogger(__name__)
+logger.setLevel(_resolve_log_level(os.environ.get("LOG_LEVEL", "INFO")))
+logger.propagate = False
+formatter = logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
+if logger.handlers:
+    logger.handlers[0].setFormatter(formatter)
+else:
+    handler = logging.StreamHandler(sys.stderr)
+    handler.setFormatter(formatter)
+    logger.addHandler(handler)
+
+DEFAULT_LOG_FILE = "message_history.log"
+_raw_log_file = os.environ.get("LOG_FILE")
+if _raw_log_file is None:
+    _log_file: str | None = DEFAULT_LOG_FILE
+elif _raw_log_file.strip().lower() in {"", "none", "false", "off", "0"}:
+    _log_file = None
+else:
+    _log_file = _raw_log_file.strip()
+
+if _log_file and not any(isinstance(h, logging.FileHandler) for h in logger.handlers):
+    try:
+        _log_parent = os.path.dirname(_log_file)
+        if _log_parent:
+            os.makedirs(_log_parent, exist_ok=True)
+        _file_handler = logging.FileHandler(_log_file, encoding="utf-8")
+        _file_handler.setFormatter(formatter)
+        logger.addHandler(_file_handler)
+    except OSError as _log_err:
+        print(f"Warning: could not attach log file '{_log_file}': {_log_err}", file=sys.stderr)
+
+# Alias so existing `log.error(...)` / `log.info(...)` calls use the module logger
+log = logger
+
+
+### Fail Open: If a module is not available, use a default implementation
+#  Also if a class method is either not available or fails, use a default implementation
+#  Or print Exception as e and Traceback as tb as tb.print_exc() or str(e) to stderr and
+#  allow the program to continue
+def fail_open(
+    e: Exception,
+    tb: Any = None,
+    *,
+    context: str = "",
+    default: Any = None,
+) -> Any:
+    """Log an exception and traceback to stderr/logger and fail open by returning `default`."""
+    try:
+        if tb is None:
+            formatted_tb = "".join(traceback.format_exception(type(e), e, e.__traceback__)).strip()
+        elif isinstance(tb, str):
+            formatted_tb = tb.strip()
+        else:
+            formatted_tb = "".join(traceback.format_exception(type(e), e, tb)).strip()
+
+        prefix = f"[{context}] " if context else ""
+        message = f"{prefix}Fail-open caught {type(e).__name__}: {e}"
+        if formatted_tb and formatted_tb != "NoneType: None":
+            message = f"{message}\n{formatted_tb}"
+
+        if logger.handlers:
+            logger.error(message)
+        else:
+            print(message, file=sys.stderr)
+    except Exception as inner_err:  # noqa: BLE001
+        print(f"fail_open internal logging error: {inner_err} (original: {e})", file=sys.stderr)
+    return default
+
+
+def fail_open_wrapper(
+    target: Any = None,
+    tb: Any = None,
+    *,
+    context: str = "",
+    default: Any = None,
+) -> Any:
+    """Fail-open error handler usable both directly (`fail_open_wrapper(exc, tb)`)
+    and as a sync/async decorator (`@fail_open_wrapper` or `@fail_open_wrapper(default=...)`).
+    """
+    if isinstance(target, Exception):
+        return fail_open(target, tb, context=context, default=default)
+
+    def _decorate(func):
+        func_context = context or getattr(func, "__qualname__", getattr(func, "__name__", "callable"))
+        if inspect.iscoroutinefunction(func):
+            @wraps(func)
+            async def _async_wrapped(*args, **kwargs):
+                try:
+                    return await func(*args, **kwargs)
+                except Exception as exc:  # noqa: BLE001
+                    return fail_open(exc, traceback.format_exc(), context=func_context, default=default)
+
+            return _async_wrapped
+
+        @wraps(func)
+        def _sync_wrapped(*args, **kwargs):
+            try:
+                return func(*args, **kwargs)
+            except Exception as exc:  # noqa: BLE001
+                return fail_open(exc, traceback.format_exc(), context=func_context, default=default)
+
+        return _sync_wrapped
+
+    if callable(target):
+        return _decorate(target)
+    return _decorate
+
+
+async def ExceptionHandler(request: Any, exc: Exception) -> JSONResponse:
+    """FastAPI/Starlette exception handler that logs via fail_open and returns a 500 JSON response."""
+    fail_open(exc, context=f"HTTP {getattr(request, 'url', '')}")
+    return JSONResponse(status_code=500, content={"detail": str(exc)})
+
+
+app = FastAPI()
+app.add_exception_handler(Exception, ExceptionHandler)
+
+
+@app.get("/")
+def read_root():
+    return {"Hello": "World"}
+
 
 router = APIRouter()
 
@@ -28,12 +168,9 @@ async def create_upload_file(
     # contents = await file.read()
     return {"filename": file.filename, "content_type": file.content_type}
 
-import logging
-
-logging.debug(f"msg")
 
 class MessageHistory:
-    def __init__(self, system_prompt=None):
+    def __init__(self, system_prompt: str | None = None):
         if system_prompt is not None:
             self.history = [{"role": "system", "content": system_prompt}]
         else:
@@ -44,41 +181,58 @@ class MessageHistory:
                 }
             ]
 
-    def add_message(self, role, content):
+    def add_message(self, role: str, content: str):
         self.history.append({"role": role, "content": content})
 
-    def get_history(self):
+    def get_history(self) -> list[dict[str, str]]:
         return self.history
 
     def clear_history(self):
         self.history = []
 
-    def get_last_message(self):
+    def get_last_message(self) -> dict[str, str] | None:
         return self.history[-1] if self.history else None
 
-    def get_message_count(self):
+    def __getitem__(self, index):
+        return self.get_message_by_index(index)
+
+    def __index__(self, item):
+        return self.history.index(item)
+
+    def get_message_count(self) -> int:
         return len(self.history)
 
-    def get_message_by_index(self, index):
+    def __len__(self) -> int:
+        return self.get_message_count()
+
+    def __delitem__(self, msg):
+        if msg in self.history:
+            self.history.remove(msg)
+        else:
+            raise IndexError("Message not found")
+
+    def get_messages(self) -> list[dict[str, str]]:
+        return self.history
+
+    def get_messages_by_role(self, role: str) -> list[dict[str, str]]:
+        return [msg for msg in self.history if msg["role"] == role]
+
+    def get_message_by_index(self, index: int) -> dict[str, str] | None:
         return self.history[index] if 0 <= index < len(self.history) else None
 
-    def remove_message_by_index(self, index):
+    def remove_message_by_index(self, index: int) -> bool:
         if 0 <= index < len(self.history):
             self.history.pop(index)
             return True
         return False
 
-    def get_messages_by_role(self, role):
-        return [msg for msg in self.history if msg["role"] == role]
+    def get_system_message(self) -> dict[str, str] | None:
+        return self.get_messages_by_role("system")[0] if self.get_messages_by_role("system") else None
 
-    def get_system_message(self):
-        return self.get_messages_by_role("system")
-
-    def set_system_message(self, content):
+    def set_system_message(self, content: str) -> None:
         for msg in self.get_messages_by_role("system"):
-            self.remove_message_by_index(msg)
-        self.add_message("system", content)
-        return self.history
+            self.__delitem__(msg)
+        self.history.insert(0, {"role": "system", "content": content})
 
     def debug_print(self):
         print(self.history)
@@ -114,11 +268,7 @@ class MessageHistory:
             f"{[f'role: {message['role']}, content: {message['content']}' for message in self.history]}"
         )
 
-    def __len__(self) -> int:
-        return self.get_message_count()
 
-    def __getitem__(self, index):
-        return self.get_message_by_index(index)
 
     def __setitem__(self, index, value):
         if 0 <= index < len(self.history):
@@ -126,11 +276,6 @@ class MessageHistory:
         else:
             raise IndexError("Index out of range")
 
-    def __delitem__(self, index):
-        if 0 <= index < len(self.history):
-            del self.history[index]
-        else:
-            raise IndexError("Index out of range")
 
     def __contains__(self, item):
         return item in self.history
@@ -183,8 +328,39 @@ class MessageHistory:
     def __dir__(self) -> Iterable[str]:
         return super().__dir__()
 
-    def __new__(cls) -> Self:
-        return super().__new__(cls)
+    def __delattr__(self, name: str, /) -> None:
+        return super().__delattr__(name)
+
+
+    def log_message(self, message: Any) -> None:
+        logger.info("Message: %s", message)
+
+    def log_messages(self) -> None:
+        messages = self.get_messages()
+        logger.info("Logging %d message(s) in history:", len(messages))
+        for idx, msg in enumerate(messages):
+            logger.info("[%d] %s", idx, msg)
+
+    def count_messages(self) -> int:
+        return self.get_message_count()
+
+    def log_error(self, message: str) -> None:
+        logger.error(message)
+
+    def log_info(self, message: str) -> None:
+        logger.info(message)
+
+    def log_exception(self, message: str) -> None:
+        logger.exception(message)
+
+    def log_warning(self, message: str) -> None:
+        logger.warning(message)
+
+    def log_debug(self, message: str) -> None:
+        logger.debug(message)
+
+    def log_critical(self, message: str) -> None:
+        logger.critical(message)
 
 # Helper functions for dealing with arguments and kwargsr
 ## Constants
@@ -193,12 +369,8 @@ class MessageHistory:
 
 app = FastAPI()
 
-@app.get("/")
-def read_root():
-    return {"Hello": "World"}
 
-ALLOWED_FUNCTIONS = [__locals__.__getitem__, __locals__.__getattr__, __locals__.__getattribute__, MessageHistory.__methods__.__all__, MessageHistory.__methods__.__getitem__]
-
+ALLOWED_FUNCTIONS = [globals()[name] for name in globals() if callable(globals()[name])]
 
 def _check_parse_args(func, args, kwargs) -> bool | int:
     """Checks and handles errors, helper for parse_args function."""
@@ -207,7 +379,7 @@ def _check_parse_args(func, args, kwargs) -> bool | int:
         result = True
 
     except TypeError as e:
-        logging.error(f"TypeError: {e}")
+        logging.getLogger().error(f"TypeError: {e}")
         result = False
 
     return result
@@ -272,14 +444,24 @@ Extends MessageHistory to provide functionality for exporting and managing messa
         Clear history.
         Debug print history.
         Log history.
-
 """
-class HistoryManager(MessageHistory):
-    def __init__(self, message_history: MessageHistory):
-        super().__init__(message_history)
-        self.message_history = message_history
+class MessageHistoryManager(MessageHistory):
+    def __init__(self, message_history: MessageHistory | None = None):
+        self.message_history = message_history if message_history is not None else MessageHistory()
         self.file_extension = ".json"
         self.filename = None
+
+    @property
+    def history(self) -> list[dict[str, str]]:
+        return self.message_history.history
+
+    @history.setter
+    def history(self, value: list[dict[str, str]]) -> None:
+        self.message_history.history = value
+
+    def __del__(self):
+        # Do not clear the underlying MessageHistory when manager is garbage collected
+        pass
 
     # Helper methods
     def _export_history_(self):
@@ -343,16 +525,24 @@ class HistoryManager(MessageHistory):
     def _get_filename_(self):
         return self.filename
 
-    # Save the history to a file in raw message format
-    def _save_history_to_file_(self, file_path):
-        with open(file_path, 'w') as f:
-            f.write(str(self.message_history.get_history()))
+    # Save the history to a file in JSON message format
+    def _save_history_to_file_(self, file_path: str):
+        parent_dir = os.path.dirname(file_path)
+        if parent_dir:
+            os.makedirs(parent_dir, exist_ok=True)
+        with open(file_path, "w", encoding="utf-8") as f:
+            json.dump(self.message_history.get_history(), f, indent=2, ensure_ascii=False)
+        logger.info("Saved %d message(s) to %s", self.count_messages(), file_path)
         return self
 
-    # Load the history from a file in raw message format (same format as saved)
-    def _load_history_from_file_(self, file_path):
-        with open(file_path, 'r') as f:
-            self.message_history.history = eval(f.read())
+    def save_messages_to_file(self, file_path: str = "messages.json"):
+        """Public alias to save the managed message history as JSON."""
+        return self._save_history_to_file_(file_path)
+
+    # Load the history from a file in JSON format
+    def _load_history_from_file_(self, file_path: str):
+        with open(file_path, "r", encoding="utf-8") as f:
+            self.message_history.history = json.load(f)
         return self
 
     def _set_output_file_(self, file_path):
@@ -377,15 +567,10 @@ class HistoryManager(MessageHistory):
         print(text, file=sys.stderr)
 
     # Write text to file and stdout
-    def _write_output_(self, text, output_file=self._get_output_file_()):
-        if output_file == self._get_output_file_():
-            try:
-                with open(output_file, 'w') as f:
-                    f.write(text)
-            except Exception as e:
-                print(f"Error writing to file: {e}")
-        else:
-            # Here's where this class will start to throw exceptions. Translation: the limit of gracefullly handling file operations has met or exceeded the scope of this module's intended use. If output_file is not the default (which = self._get_output_file_()), we assume the caller knows what they're doing and will handle exceptions themselves.
+    def _write_output_(self, text, output_file=None):
+        if output_file is None:
+            output_file = self._get_output_file_()
+        if output_file is not None:
             try:
                 with open(output_file, 'w') as f:
                     f.write(text)
@@ -408,13 +593,13 @@ class HistoryManager(MessageHistory):
                 os.makedirs(save_path)
             except FileNotFoundError:
                 # logs error and creates directory
-                log NotADirectoryError(f"{save_path} is not a directory")
+                log.error(f"{save_path} is not a directory")
             except Exception as e:
                 # logs error
-                log e
+                log.error(e)
             else:
                 # logs success
-                log f"Directory {save_path} created"
+                log.info(f"Directory {save_path} created")
         if self.filename:
             file_path = "/".join([save_path.rstrip("/"), self.filename])
         if file_path:
@@ -437,6 +622,9 @@ class HistoryManager(MessageHistory):
             print(f"{name}={['OK' if var else 'N/A'][0]} color={color}")
         print()
 
+
+    # Only run the main block if this module is being run as a standalone script
+    # If this module is imported, the main block will not be executed
 if __name__ == "__main__":
     """
     This module is not intended to be used as a standalone script, except for debugging and testing purposes. This main block prompts the user to enter a file path and loads the message history from the file.
@@ -474,7 +662,7 @@ if __name__ == "__main__":
     """
     # Parse command line arguments
     import argparse
-    from os import environ
+
     # Add .env file support
     from dotenv import load_dotenv
 
@@ -511,7 +699,7 @@ if __name__ == "__main__":
                 manager.add_message("user", line.strip())
         manager.debug_print()
         if args.output_file:
-            manager.write_ou
+            manager.write_output()
             manager.save_history_to_file(args.output_file)
 
             manager._write_error_("Error: output file must be specified when loading from file")
@@ -576,7 +764,7 @@ if __name__ == "__main__":
             func, args, kwargs = parse_user_input(user_input)
             if func is None or args is None or kwargs is None:
                 print(f"Failed to parse input: {user_input}")
-                print(f"Help: Expected format: <func> <args> <kwargs>. Separate args and kwargs with spaces. Use quotes for string arguments. Use ',' to separate multiple args/kwargs. kwargs must be in the format 'key=value'. If a value contains a comma, use quotes around it. If you still have issues, ask google, siri or alexa: 'Order me Python for Everybody' Bill (too): Gates. enter exit to quit")
+                print("Help: Expected format: <func> <args> <kwargs>. Separate args and kwargs with spaces. Use quotes for string arguments. Use ',' to separate multiple args/kwargs. kwargs must be in the format 'key=value'. If a value contains a comma, use quotes around it. If you still have issues, ask google, siri or alexa: 'Order me Python for Everybody' Bill (too): Gates. enter exit to quit")
                 continue
 
 
