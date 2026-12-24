@@ -396,7 +396,7 @@ HTTP surface: none in this spec. `chatcomp.server` (FastAPI mode, `POST /v1/chat
 
 - OS-1: IPython launcher (`/ipython`). Deferred to ROADMAP M3. This spec only provides the command registry seam (FR-35).
 - OS-2: Cloudflare AI Search `/search` adapter and its response mapping. Deferred to M3. Only the endpoint seam is specified (FR-36).
-- OS-3: `@`-mention file attachment. The design already exists in `add_file_reference_output.json` (7 saved conversations). It is deferred to M3 as a REPL plugin.
+- OS-3: `@`-mention file attachment. A design draft exists in `add_file_reference_output.json`, and 7 saved conversations elsewhere hold code for it. It is deferred to M3 as a REPL plugin.
 - OS-4: FastAPI backend mode, and the MCP client/server. Deferred to M5. The existing stub routes in `message_history.py` are removed from core now (FR-4).
 - OS-5: Function calling and tool use. Deferred to M4. The `Message.tool_call_id` field is reserved but unused.
 - OS-6: HTML output. Deferred to M4, as a `Codec` registration (FR-30).
@@ -410,3 +410,4 @@ HTTP surface: none in this spec. `chatcomp.server` (FastAPI mode, `POST /v1/chat
 2. Session root default: XDG state dir (proposed) or project-local `./sessions` for visibility while developing?
 3. Token estimation: add `tiktoken` as an optional extra, or use a zero-dependency `chars/4` heuristic labelled `estimated`?
 4. Should `/undo` remove the last user+assistant pair from `history.jsonl` too, or only append a tombstone record, keeping the log strictly append-only?
+5. File naming: only the session folder is timestamped (proposed). Its files keep fixed names (`session.log`, `messages.json`, …). Should each file also carry the timestamp (e.g. `20261223T142005Z_session.log`) so copies stay self-identifying outside their folder?

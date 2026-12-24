@@ -106,3 +106,4 @@ File references are to commit `ca9c8a1`. `loop.py` = `openai-ccc-messaging-loop.
 - [ ] Session root: XDG state dir or project-local? (SPEC-02 OQ2)
 - [ ] Token estimation: `tiktoken` extra or `chars/4`? (SPEC-02 OQ3)
 - [ ] `/undo` and append-only `history.jsonl`: tombstones? (SPEC-02 OQ4)
+- [ ] Timestamp the folder only, or every file in it too? (SPEC-02 OQ5)
