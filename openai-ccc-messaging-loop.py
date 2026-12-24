@@ -19,6 +19,7 @@ from message_history import (
     MessageHistoryManager,
     fail_open_wrapper,
     logger,
+    setup_logging,
 )
 
 CHAT_COMPLETIONS_URL = os.environ.get("CHAT_COMPLETIONS_URL", "https://inference.hetzner.com/v1")
@@ -326,6 +327,7 @@ def handle_exit(manager: MessageHistoryManager) -> None:
 
 
 async def main() -> None:
+    setup_logging()
     print("OpenAI CCC Messaging Loop")
     logger.info(
         "Starting OpenAI CCC Messaging Loop (endpoint=%s, model=%s, stream=%s)",

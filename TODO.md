@@ -24,7 +24,7 @@ File references are to commit `ca9c8a1`. `loop.py` = `openai-ccc-messaging-loop.
 - [ ] **Needs your call:** `__add__` mutates `self`. Decide: return a new instance (`__add__`) and add an in-place `__iadd__`.
 
 ### Import-time side effects
-- [~] Move logger handler setup into `setup_logging()`, called from `main()`. (FR-3) *`setup_logging()` exists, but it is still called at import (marked `TODO(M0)`). Remaining work: add `setup_logging()` to the top of `loop.py` `main()`, then delete the import-time call. Blocked during M0 because vim had `loop.py` open.*
+- [x] Move logger handler setup into `setup_logging()`, called from `main()`. (FR-3) *Done: `loop.py` `main()` and the `message_history.py` `__main__` block each call it. Importing the package attaches no handlers.*
 - [x] Remove both FastAPI `app` constructions (`mh.py:147`, `:370`) and the `/files/` router from core. Park them in a `server` module. (FR-4)
 - [ ] ~~Move `load_dotenv()` into `main()`~~ **Deferred to M1 `config.py`.** `loop.py:24-27` reads the URL, model, stream and timeout from the environment at import, and the function defaults bind them, so moving the call alone would silently ignore `.env`. (FR-3, FR-21)
 
@@ -38,7 +38,7 @@ File references are to commit `ca9c8a1`. `loop.py` = `openai-ccc-messaging-loop.
 - [ ] `mh.py` `__main__` command REPL: `parse_user_input` returns a string, which is then called as a function, and `manager.add_message(user_input)` passes 1 arg. Replaced by M1 `repl.py`.
 - [ ] `mh.py` `__main__` except-branch calls `manager.write_output()` with no text, and prints its "output file must be specified" error unconditionally.
 - [ ] `_set_filename_` passes the extension without a dot (`"json"`), so it is always rejected as invalid.
-- [ ] Logger still configured on import (see above). AC-2 is not met until `loop.py` calls `setup_logging()`.
+- [x] Logger no longer configured on import. The handler part of AC-2 is met; `load_dotenv` at import is still deferred to M1.
 
 ## M1: Restructure
 

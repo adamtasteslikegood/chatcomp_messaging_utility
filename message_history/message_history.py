@@ -68,10 +68,6 @@ def setup_logging() -> logging.Logger:
     return logger
 
 
-# TODO(M0): remove this import-time call once openai-ccc-messaging-loop.py's main()
-# calls setup_logging() itself (that file was open in an editor during the M0 pass).
-setup_logging()
-
 # Alias so existing `log.error(...)` / `log.info(...)` calls use the module logger
 log = logger
 
@@ -562,6 +558,7 @@ if __name__ == "__main__":
             The only other supported input file format is JSON lines, with each line containing a message object with "role" and "content" fields.
             Parameters Precedence: command line arguments > environment variables > default values
     """
+    setup_logging()
     # Parse command line arguments
     import argparse
     import fileinput
