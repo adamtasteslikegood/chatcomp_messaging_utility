@@ -71,7 +71,7 @@ File references are to commit `ca9c8a1`. `loop.py` = `openai-ccc-messaging-loop.
 - [ ] `-L/--log-level`, `-v/-q`. (FR-14)
 
 ### Sessions
-- [ ] Session directory `YYYYMMDDTHHMMSSZ_<6hex>` under `$XDG_STATE_HOME/chatcomp/sessions`, with modes 0700/0600. (FR-15, NFR-4)
+- [ ] Session directory `YYYYMMDDTHHMMSSZ_<6hex>` under `<project root>/.chatcomp/sessions` (never in home), with modes 0700/0600. (FR-15, NFR-4)
 - [ ] Files: `history.jsonl` (append and flush per message), `messages.json` (atomic per turn), `meta.json`, `session.log`, `errors.log`. (FR-16, FR-17)
 - [ ] Replace the exit-time filename prompt (`loop.py:298-325`) with `--save`/`/save`. (FR-18)
 - [ ] `--resume [id|path]` with `parent_session`. (FR-19)
@@ -109,7 +109,7 @@ File references are to commit `ca9c8a1`. `loop.py` = `openai-ccc-messaging-loop.
 
 ## Decisions needed (from spec Open Questions)
 - [ ] Package/import name `chatcomp`? (SPEC-02 OQ1)
-- [ ] Session root: XDG state dir or project-local? (SPEC-02 OQ2)
+- [x] Session root: project-local `.chatcomp/sessions`. Decided 2026-12-24. (SPEC-02 OQ2)
 - [ ] Token estimation: `tiktoken` extra or `chars/4`? (SPEC-02 OQ3)
 - [ ] `/undo` and append-only `history.jsonl`: tombstones? (SPEC-02 OQ4)
 - [ ] Timestamp the folder only, or every file in it too? (SPEC-02 OQ5)

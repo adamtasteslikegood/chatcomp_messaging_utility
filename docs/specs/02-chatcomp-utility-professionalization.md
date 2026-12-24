@@ -94,7 +94,7 @@ FastAPI mode) are sequenced in `ROADMAP.md`. Only their seams are specified here
 
 ### Sessions and persistence
 
-- FR-15: Each run MUST create a session directory named `<UTC timestamp>_<short id>`. The timestamp MUST be ISO-8601 basic format, which sorts correctly and is filename-safe, for example `20261223T142005Z_a1b2c3`. The directory lives under a configurable root (default `$XDG_STATE_HOME/chatcomp/sessions` → `~/.local/state/chatcomp/sessions`; override `--session-dir` / `CHATCOMP_SESSION_DIR`).
+- FR-15: Each run MUST create a session directory named `<UTC timestamp>_<short id>`. The timestamp MUST be ISO-8601 basic format, which sorts correctly and is filename-safe, for example `20261223T142005Z_a1b2c3`. The directory lives under a configurable root (default `<project root>/.chatcomp/sessions`, where the project root is the directory holding the app's code, not the current working directory; override `--session-dir` / `CHATCOMP_SESSION_DIR`). Every file the app generates (logs, history, exports, temp files) MUST live under the project root. The app MUST NOT write to the user's home directory or XDG directories. *(Decided 2026-12-24, OQ2.)*
 - FR-16: The session directory MUST contain `session.log`, `errors.log`, `history.jsonl`, `messages.json`, and `meta.json`.
 - FR-17: Every message added to the history (system, user, assistant, tool) MUST be appended to `history.jsonl` and flushed immediately (fsync on close). `messages.json` MUST be rewritten atomically (temp file + `os.replace`) after each turn.
 - FR-18: On exit, the app MUST NOT require an interactive filename prompt. `--save PATH` / `/save PATH` MUST export a copy. With no explicit path, the session files are the save.
@@ -271,7 +271,7 @@ Then DEBUG records appear on stderr, `out.json` contains the full history, and n
 
 ## Edge Cases
 
-- EC-1: The session root is unwritable. Fall back to `./.chatcomp/sessions`, then to an in-memory session with a stderr warning. The chat MUST continue (NFR-2).
+- EC-1: The session root is unwritable. Fall back to an in-memory session with a stderr warning. Do not fall back to the home directory. The chat MUST continue (NFR-2).
 - EC-2: Two sessions start in the same second. The `<short id>` suffix keeps directory names unique, and creation MUST use `exist_ok=False` with a retry.
 - EC-3: The provider stream ends with zero content chunks. Record no assistant message, log a WARNING, and do not crash. This matches the current behavior at `openai-ccc-messaging-loop.py:165-167`.
 - EC-4: The provider rejects `stream_options.include_usage` with a 400. Retry once without it and estimate tokens.
@@ -407,7 +407,7 @@ HTTP surface: none in this spec. `chatcomp.server` (FastAPI mode, `POST /v1/chat
 ## Open Questions
 
 1. Package name: `chatcomp` (proposed) or keep `message_history` as the import name for continuity?
-2. Session root default: XDG state dir (proposed) or project-local `./sessions` for visibility while developing?
+2. ~~Session root default~~ **Decided 2026-12-24:** project-local `<project root>/.chatcomp/sessions` (git-ignored). Nothing is written outside the project root.
 3. Token estimation: add `tiktoken` as an optional extra, or use a zero-dependency `chars/4` heuristic labelled `estimated`?
 4. Should `/undo` remove the last user+assistant pair from `history.jsonl` too, or only append a tombstone record, keeping the log strictly append-only?
 5. File naming: only the session folder is timestamped (proposed). Its files keep fixed names (`session.log`, `messages.json`, …). Should each file also carry the timestamp (e.g. `20261223T142005Z_session.log`) so copies stay self-identifying outside their folder?
