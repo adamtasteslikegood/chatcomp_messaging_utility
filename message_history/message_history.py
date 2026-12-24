@@ -6,22 +6,18 @@ __all__ = [
     "fail_open",
     "fail_open_wrapper",
     "logger",
+    "setup_logging",
 ]
 
 
-import argparse
 import inspect
 import json
 import logging
 import os
 import sys
 import traceback
-from collections.abc import Iterable
 from functools import wraps
-from typing import Annotated, Any
-
-from fastapi import APIRouter, FastAPI, File, UploadFile
-from starlette.responses import JSONResponse
+from typing import Any
 
 
 def _resolve_log_level(level_name: str | None) -> int:
@@ -31,35 +27,50 @@ def _resolve_log_level(level_name: str | None) -> int:
 
 
 logger = logging.getLogger(__name__)
-logger.setLevel(_resolve_log_level(os.environ.get("LOG_LEVEL", "INFO")))
 logger.propagate = False
-formatter = logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
-if logger.handlers:
-    logger.handlers[0].setFormatter(formatter)
-else:
-    handler = logging.StreamHandler(sys.stderr)
-    handler.setFormatter(formatter)
-    logger.addHandler(handler)
 
 DEFAULT_LOG_FILE = "message_history.log"
-_raw_log_file = os.environ.get("LOG_FILE")
-if _raw_log_file is None:
-    _log_file: str | None = DEFAULT_LOG_FILE
-elif _raw_log_file.strip().lower() in {"", "none", "false", "off", "0"}:
-    _log_file = None
-else:
-    _log_file = _raw_log_file.strip()
+_LOG_FORMAT = "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
 
-if _log_file and not any(isinstance(h, logging.FileHandler) for h in logger.handlers):
-    try:
-        _log_parent = os.path.dirname(_log_file)
-        if _log_parent:
-            os.makedirs(_log_parent, exist_ok=True)
-        _file_handler = logging.FileHandler(_log_file, encoding="utf-8")
-        _file_handler.setFormatter(formatter)
-        logger.addHandler(_file_handler)
-    except OSError as _log_err:
-        print(f"Warning: could not attach log file '{_log_file}': {_log_err}", file=sys.stderr)
+
+def setup_logging() -> logging.Logger:
+    """Attach stderr and (optionally) file handlers to the module logger.
+
+    Reads LOG_LEVEL and LOG_FILE at call time. Idempotent: calling it again does not
+    add duplicate handlers. LOG_FILE unset -> DEFAULT_LOG_FILE; "", none, false, off, 0 -> no file.
+    """
+    logger.setLevel(_resolve_log_level(os.environ.get("LOG_LEVEL", "INFO")))
+    formatter = logging.Formatter(_LOG_FORMAT)
+
+    if not any(type(h) is logging.StreamHandler for h in logger.handlers):
+        handler = logging.StreamHandler(sys.stderr)
+        handler.setFormatter(formatter)
+        logger.addHandler(handler)
+
+    raw_log_file = os.environ.get("LOG_FILE")
+    if raw_log_file is None:
+        log_file: str | None = DEFAULT_LOG_FILE
+    elif raw_log_file.strip().lower() in {"", "none", "false", "off", "0"}:
+        log_file = None
+    else:
+        log_file = raw_log_file.strip()
+
+    if log_file and not any(isinstance(h, logging.FileHandler) for h in logger.handlers):
+        try:
+            log_parent = os.path.dirname(log_file)
+            if log_parent:
+                os.makedirs(log_parent, exist_ok=True)
+            file_handler = logging.FileHandler(log_file, encoding="utf-8")
+            file_handler.setFormatter(formatter)
+            logger.addHandler(file_handler)
+        except OSError as log_err:
+            print(f"Warning: could not attach log file '{log_file}': {log_err}", file=sys.stderr)
+    return logger
+
+
+# TODO(M0): remove this import-time call once openai-ccc-messaging-loop.py's main()
+# calls setup_logging() itself (that file was open in an editor during the M0 pass).
+setup_logging()
 
 # Alias so existing `log.error(...)` / `log.info(...)` calls use the module logger
 log = logger
@@ -138,37 +149,6 @@ def fail_open_wrapper(
     return _decorate
 
 
-async def ExceptionHandler(request: Any, exc: Exception) -> JSONResponse:
-    """FastAPI/Starlette exception handler that logs via fail_open and returns a 500 JSON response."""
-    fail_open(exc, context=f"HTTP {getattr(request, 'url', '')}")
-    return JSONResponse(status_code=500, content={"detail": str(exc)})
-
-
-app = FastAPI()
-app.add_exception_handler(Exception, ExceptionHandler)
-
-
-@app.get("/")
-def read_root():
-    return {"Hello": "World"}
-
-
-router = APIRouter()
-
-# Allowed types for arguments and kwargs and methods
-#
-ALLOWED_TYPES = (int, float, str, bool, list, dict, tuple, None)
-
-@router.post("/files/", summary="Upload a file")
-async def create_upload_file(
-    file: Annotated[UploadFile, File(description="A file read as UploadFile")],
-):
-    """Handles file uploads and returns file metadata."""
-    # For larger files, consider streaming the contents to disk.
-    # contents = await file.read()
-    return {"filename": file.filename, "content_type": file.content_type}
-
-
 class MessageHistory:
     def __init__(self, system_prompt: str | None = None):
         if system_prompt is not None:
@@ -195,9 +175,6 @@ class MessageHistory:
 
     def __getitem__(self, index):
         return self.get_message_by_index(index)
-
-    def __index__(self, item):
-        return self.history.index(item)
 
     def get_message_count(self) -> int:
         return len(self.history)
@@ -280,9 +257,6 @@ class MessageHistory:
     def __contains__(self, item):
         return item in self.history
 
-    def __del__(self):
-        self.history.clear()
-
     def __iter__(self):
         return iter(self.history)
 
@@ -306,30 +280,14 @@ class MessageHistory:
 
     def __mul__(self, other):
         if isinstance(other, int):
-            return MessageHistory(self.history * other)
+            result = MessageHistory()
+            result.history = self.history * other
+            return result
         else:
             raise TypeError("Unsupported type for multiplication")
 
     def __rmul__(self, other):
         return self.__mul__(other)
-
-    def __instancecheck__(self, instance: Any, /) -> bool:
-        return isinstance(instance, MessageHistory)
-
-    def __init_subclass__(cls) -> None:
-        return super().__init_subclass__()
-
-    def __format__(self, format_spec: str, /) -> str:
-        return super().__format__(format_spec)
-
-    def __getattribute__(self, name: str, /) -> Any:
-        return super().__getattribute__(name)
-
-    def __dir__(self) -> Iterable[str]:
-        return super().__dir__()
-
-    def __delattr__(self, name: str, /) -> None:
-        return super().__delattr__(name)
 
 
     def log_message(self, message: Any) -> None:
@@ -362,81 +320,6 @@ class MessageHistory:
     def log_critical(self, message: str) -> None:
         logger.critical(message)
 
-# Helper functions for dealing with arguments and kwargsr
-## Constants
-# Allowed functions for parsing args and kwargs
-# from fastapi import FastAPI
-
-app = FastAPI()
-
-
-ALLOWED_FUNCTIONS = [globals()[name] for name in globals() if callable(globals()[name])]
-
-def _check_parse_args(func, args, kwargs) -> bool | int:
-    """Checks and handles errors, helper for parse_args function."""
-    try:
-        eval_func = eval(f"lambda *args, **kwargs: {func.__name__}(*args, **kwargs)")
-        result = True
-
-    except TypeError as e:
-        logging.getLogger().error(f"TypeError: {e}")
-        result = False
-
-    return result
-
-def _parse_args(func, args, kwargs) -> tuple:
-    """
-    Helper function for arg_parse(args, kwargs) Parses args and kwargs for a given function.
-    Checks if the function is allowed and raises TypeError if not.
-    Checks if the func can be called with the given args and kwargs.
-    Raises TypeError if not.
-    Checks if the args and kwargs are of the correct type.
-    Returns True if the args and kwargs are of the correct type, False otherwise.
-    Returns a tuple of (False, error) if the args and kwargs are not of the correct type.
-    Returns a tuple of (args, kwargs) if the args and kwargs are of the correct type and the function is allowed, and there are no other errors.
-    Logs the error and to stderr. Program continues.
-    """
-    # Check if the function is allowed and raise TypeError if not. Logs the error and to stderr. Program continues.
-    error = None
-    if func not in ALLOWED_FUNCTIONS:
-        error = f"Function {func.__name__} is not allowed"
-        return (False, error)
-    if not _check_parse_args(func, args, kwargs):
-        error = f"Invalid arguments for {func.__name__}"
-        return (False, error)
-    else:
-        for arg in args:
-            if not isinstance(arg, ALLOWED_TYPES):
-                error = f"Invalid type for argument {arg}"
-                return (False, error)
-                continue
-        for key, value in kwargs.items():
-            if not isinstance(value, ALLOWED_TYPES):
-                error = f"Invalid type for keyword argument {key}"
-                return (False, error)
-                continue
-        return (args, kwargs)
-    return (False, error)
-
-def arg_parser(func, args, kwargs) -> tuple:
-    """
-    Parses the arguments for the given function and returns a tuple of (args, kwargs) if valid, or (False, error) if invalid.
-
-    Returns:
-        tuple: A tuple of (args, kwargs) if valid, or (False, error) if invalid.
-    """
-    parsed_args, kwargs = _parse_args(func, args, kwargs)
-    if not parsed_args:
-        return (False, error)
-    parser = argparse.ArgumentParser()
-    for arg in func.__annotations__:
-        parser.add_argument(arg)
-    parsed_args = parser.parse_args(args)
-    for key, value in kwargs.items():
-        setattr(parsed_args, key, value)
-    return (parsed_args, kwargs)
-
-
 """
 Extends MessageHistory to provide functionality for exporting and managing message history.
         Save history to a file or database.
@@ -450,6 +333,7 @@ class MessageHistoryManager(MessageHistory):
         self.message_history = message_history if message_history is not None else MessageHistory()
         self.file_extension = ".json"
         self.filename = None
+        self.save_path_full: str | None = None
 
     @property
     def history(self) -> list[dict[str, str]]:
@@ -458,10 +342,6 @@ class MessageHistoryManager(MessageHistory):
     @history.setter
     def history(self, value: list[dict[str, str]]) -> None:
         self.message_history.history = value
-
-    def __del__(self):
-        # Do not clear the underlying MessageHistory when manager is garbage collected
-        pass
 
     # Helper methods
     def _export_history_(self):
@@ -506,9 +386,10 @@ class MessageHistoryManager(MessageHistory):
     VALID_FILE_EXTENSIONS = [".json", ".csv", ".txt", ".markdown", ".md", ".tsv", ".jsonl", ".html", ".rich text"]
     def _set_file_extension_(self, file_extension):
         if file_extension not in self.VALID_FILE_EXTENSIONS:
-            log.error(f"Invalid file extension: {file_extension}. Valid extensions are: {', '.join(self.VALID_FILE_EXTENSIONS)}")
-            self.write_error(f"Invalid file extension: {file_extension}. Valid extensions are: {', '.join(self.VALID_FILE_EXTENSIONS)}")
-            self.write_output(f"Invalid file extension: {file_extension}. Valid extensions are: {', '.join(self.VALID_FILE_EXTENSIONS)}")
+            msg = f"Invalid file extension: {file_extension}. Valid extensions are: {', '.join(self.VALID_FILE_EXTENSIONS)}"
+            log.error(msg)
+            self.write_error(msg)
+            self.write_output(msg)
             return self
         self.file_extension = file_extension
         return self
@@ -546,14 +427,16 @@ class MessageHistoryManager(MessageHistory):
         return self
 
     def _set_output_file_(self, file_path):
-        if self.__getfilename__():
-            self.save_path_full = "/".join([self.save_path, file_path.rstrip('/')])
+        """Set the output path. A directory path (trailing '/') gets 'message_history<ext>'
+        appended; with a filename set via _set_filename_, it is joined onto the directory."""
+        if file_path.endswith("/"):
+            name = self.filename or ("message_history" + self.file_extension)
+            self.save_path_full = os.path.join(file_path, name)
         else:
-            if file_path.endswith('/'):
-               self.save_path_full = file_path + "message_history" + self.file_extension
-            else:
-                self._set_file_extension_(file_path.split('/')[:-1].split('.')[-1])
-                self.save_path_full = "/".join(file_path.split('/')[:-1]) + "/message_history" + self.file_extension
+            ext = os.path.splitext(file_path)[1]
+            if ext:
+                self._set_file_extension_(ext)
+            self.save_path_full = file_path
         return self
 
     def _get_output_file_(self):
@@ -581,13 +464,17 @@ class MessageHistoryManager(MessageHistory):
 
     # Methods for Exporting:
 
-    def export_history(self, args, file_path=None, kwargs=None):
-        __annotations__ = {"args": "tuple", "kwargs": "dict", "file_path": "str", "valid_positions": ["self", "filename", "format"], "keyword_args": [{"format": "str", "default": "json", "description": "See export_format options"}, {"export_format": "str", "default": "json", "options": ["json", "csv", "txt", "markdown", "md", "tsv", "jsonl", "html", "rich text"], "description": "The format to export the history in. Note: some formats may not be supported. JSON is the default. Markdown is the safe option. Supported formats: json, csv, txt, markdown, md, tsv, jsonl, html, rich text"}]}
-        arg_parser = arg_parser(self.export_history, args, kwargs)
-        args, kwargs = arg_parser
-        args = args[0]
-        save_path = file_path
-        if not os.isdir(save_path):
+    def export_history(self, file_path: str | None = None):
+        """Save the history as JSON. If `file_path` is a directory, the file is named
+        `self.filename` (or messages.json) inside it. Other formats arrive with the
+        codec layer (SPEC-02 FR-30)."""
+        if not file_path:
+            return self.message_history.get_history()
+        save_path = file_path if (file_path.endswith("/") or os.path.isdir(file_path)) else None
+        if save_path is None:
+            self._save_history_to_file_(file_path)
+            return self.message_history.get_history()
+        if not os.path.isdir(save_path):
             # logs error and creates directory
             try:
                 os.makedirs(save_path)
@@ -600,10 +487,8 @@ class MessageHistoryManager(MessageHistory):
             else:
                 # logs success
                 log.info(f"Directory {save_path} created")
-        if self.filename:
-            file_path = "/".join([save_path.rstrip("/"), self.filename])
-        if file_path:
-            self._save_history_to_file_(file_path)
+        file_path = os.path.join(save_path, self.filename or "messages.json")
+        self._save_history_to_file_(file_path)
         return self.message_history.get_history()
 
     def _get_status(self) -> tuple:
@@ -614,6 +499,23 @@ class MessageHistoryManager(MessageHistory):
         is_ready = all_messages_valid and globals()["__name__"] == "__main__"
         return is_initialized, history_loaded, all_messages_valid, is_ready
     # Magic methods
+
+    # Public aliases for the underscore helpers (names already used by callers).
+    # SPEC-02 FR-6: M1 renames these properly and drops the `_name_` style.
+    def save_history_to_file(self, file_path: str):
+        return self._save_history_to_file_(file_path)
+
+    def load_history_from_file(self, file_path: str):
+        return self._load_history_from_file_(file_path)
+
+    def write_error(self, text):
+        return self._write_error_(text)
+
+    def write_output(self, text, output_file=None):
+        return self._write_output_(text, output_file)
+
+    def get_status(self) -> tuple:
+        return self._get_status()
 
     def output_status(self):
         is_initialized, history_loaded, all_messages_valid, is_ready = self._get_status()
@@ -662,6 +564,7 @@ if __name__ == "__main__":
     """
     # Parse command line arguments
     import argparse
+    import fileinput
 
     # Add .env file support
     from dotenv import load_dotenv
@@ -670,9 +573,10 @@ if __name__ == "__main__":
 
     arg_parser = argparse.ArgumentParser()
 
-    arg_parser.add_argument("input_file", help="Path to the input file")
+    arg_parser.add_argument("input_file", nargs="?", help="Path to the input file")
     arg_parser.add_argument("--output-file", help="Path to the output file")
-    arg_parser.add_argument("--log-level", help="Log level", default="info")
+    arg_parser.add_argument("--log-level", help="Log level (default: $LOG_LEVEL or info)")
+    arg_parser.add_argument("--log-file", help="Log file (default: $LOG_FILE or message_history.log)")
 
     args = arg_parser.parse_args()
 

@@ -8,3 +8,10 @@ scratch.py
 .DS_Store
 message_history/__pycache__/
 __pycache__/
+
+# Runtime output (SPEC-02 M0)
+*.swp
+*.log
+/messages.json
+sessions/
+.chatcomp/

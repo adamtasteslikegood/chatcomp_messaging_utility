@@ -6,6 +6,7 @@ __all__ = [
     "fail_open",
     "fail_open_wrapper",
     "logger",
+    "setup_logging",
 ]
 
 from .message_history import (
@@ -14,4 +15,5 @@ from .message_history import (
     fail_open,
     fail_open_wrapper,
     logger,
+    setup_logging,
 )

@@ -10,29 +10,35 @@ File references are to commit `ca9c8a1`. `loop.py` = `openai-ccc-messaging-loop.
 ## M0: Stabilize (no behaviour change)
 
 ### Broken paths (would crash if reached)
-- [ ] `mh.py:590` `os.isdir` → `os.path.isdir`. `:586` shadows module `arg_parser`. (FR-6)
-- [ ] `mh.py:430` undefined `error` in `arg_parser`. (FR-7: delete this machinery instead)
-- [ ] `mh.py:697` `fileinput` used without import. `:708` `args.log_file` never defined by argparse.
-- [ ] `mh.py` `__main__` calls `load_history_from_file`, `save_history_to_file`, `write_output`, `get_status`, which exist only as `_name_`. (FR-6)
-- [ ] `mh.py:549-556` `_set_output_file_`: undefined `__getfilename__`, `.split` on a list, unset `self.save_path`.
-- [ ] `mh.py:510-511` calls `self.write_error`/`self.write_output`, which don't exist (only `_write_error_`).
+- [x] `mh.py:590` `os.isdir` → `os.path.isdir`. `:586` shadows module `arg_parser`. (FR-6)
+- [x] `mh.py:430` undefined `error` in `arg_parser`. (FR-7: delete this machinery instead)
+- [x] `mh.py:697` `fileinput` used without import. `:708` `args.log_file` never defined by argparse.
+- [x] `mh.py` `__main__` calls `load_history_from_file`, `save_history_to_file`, `write_output`, `get_status`, which exist only as `_name_`. (FR-6)
+- [x] `mh.py:549-556` `_set_output_file_`: undefined `__getfilename__`, `.split` on a list, unset `self.save_path`.
+- [x] `mh.py:510-511` calls `self.write_error`/`self.write_output`, which don't exist (only `_write_error_`).
 
 ### Dangerous code
-- [ ] Remove `eval` in `_check_parse_args` (`mh.py:378`) and the whole `ALLOWED_FUNCTIONS`/`_parse_args`/`arg_parser` block (`:365-437`). (FR-7)
-- [ ] `MessageHistory.__del__` clears history (`mh.py:283`). Delete it. (FR-8)
-- [ ] `__mul__` passes a list as `system_prompt` (`mh.py:309`). Fix or remove. (FR-8)
-- [ ] `__add__` mutates `self`. Decide: return a new instance (`__add__`) and add an in-place `__iadd__`.
+- [x] Remove `eval` in `_check_parse_args` (`mh.py:378`) and the whole `ALLOWED_FUNCTIONS`/`_parse_args`/`arg_parser` block (`:365-437`). (FR-7)
+- [x] `MessageHistory.__del__` clears history (`mh.py:283`). Delete it. (FR-8)
+- [x] `__mul__` passes a list as `system_prompt` (`mh.py:309`). Fix or remove. (FR-8)
+- [ ] **Needs your call:** `__add__` mutates `self`. Decide: return a new instance (`__add__`) and add an in-place `__iadd__`.
 
 ### Import-time side effects
-- [ ] Move logger handler setup (`mh.py:33-62`) into `setup_logging()`, called from `main()`. (FR-3)
-- [ ] Remove both FastAPI `app` constructions (`mh.py:147`, `:370`) and the `/files/` router from core. Park them in a `server` module. (FR-4)
-- [ ] Move `load_dotenv()` from module scope (`loop.py:10-15`) into `main()` with `override=False`. (FR-3, FR-21)
+- [~] Move logger handler setup into `setup_logging()`, called from `main()`. (FR-3) *`setup_logging()` exists, but it is still called at import (marked `TODO(M0)`). Remaining work: add `setup_logging()` to the top of `loop.py` `main()`, then delete the import-time call. Blocked during M0 because vim had `loop.py` open.*
+- [x] Remove both FastAPI `app` constructions (`mh.py:147`, `:370`) and the `/files/` router from core. Park them in a `server` module. (FR-4)
+- [ ] ~~Move `load_dotenv()` into `main()`~~ **Deferred to M1 `config.py`.** `loop.py:24-27` reads the URL, model, stream and timeout from the environment at import, and the function defaults bind them, so moving the call alone would silently ignore `.env`. (FR-3, FR-21)
 
 ### Housekeeping
-- [ ] `requirements.txt` is four concatenated freezes. Dedupe, and drop `dotenv` in favour of `python-dotenv`. (NFR-6)
-- [ ] Add `.gitignore` entries: `*.swp`, `*.log`, `messages.json`, `sessions/`, `.chatcomp/`.
-- [ ] Delete the dead "magic methods" that only call `super()`. (FR-5)
+- [x] `requirements.txt` is four concatenated freezes. Dedupe, and drop `dotenv` in favour of `python-dotenv`. (NFR-6)
+- [x] Add `.gitignore` entries: `*.swp`, `*.log`, `messages.json`, `sessions/`, `.chatcomp/`.
+- [x] Delete the dead "magic methods" that only call `super()`. (FR-5)
 - [ ] Rename `message_history/` (package) vs the history output directory collision. Resolved by M1 rename.
+
+### Found during M0 (not fixed; M0 scope was the listed crashes)
+- [ ] `mh.py` `__main__` command REPL: `parse_user_input` returns a string, which is then called as a function, and `manager.add_message(user_input)` passes 1 arg. Replaced by M1 `repl.py`.
+- [ ] `mh.py` `__main__` except-branch calls `manager.write_output()` with no text, and prints its "output file must be specified" error unconditionally.
+- [ ] `_set_filename_` passes the extension without a dot (`"json"`), so it is always rejected as invalid.
+- [ ] Logger still configured on import (see above). AC-2 is not met until `loop.py` calls `setup_logging()`.
 
 ## M1: Restructure
 
