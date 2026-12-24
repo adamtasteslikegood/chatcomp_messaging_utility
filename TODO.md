@@ -1,0 +1,108 @@
+# TODO
+
+Gets the code from "cool, it's working now" to organized. Each item references the requirement it
+satisfies in [SPEC-02](docs/specs/02-chatcomp-utility-professionalization.md) (`FR-n`/`NFR-n`), and
+items are ordered by dependency. Later milestones are in [`ROADMAP.md`](ROADMAP.md).
+
+File references are to commit `ca9c8a1`. `loop.py` = `openai-ccc-messaging-loop.py`, and `mh.py` =
+`message_history/message_history.py`.
+
+## M0: Stabilize (no behaviour change)
+
+### Broken paths (would crash if reached)
+- [ ] `mh.py:590` `os.isdir` → `os.path.isdir`. `:586` shadows module `arg_parser`. (FR-6)
+- [ ] `mh.py:430` undefined `error` in `arg_parser`. (FR-7: delete this machinery instead)
+- [ ] `mh.py:697` `fileinput` used without import. `:708` `args.log_file` never defined by argparse.
+- [ ] `mh.py` `__main__` calls `load_history_from_file`, `save_history_to_file`, `write_output`, `get_status`, which exist only as `_name_`. (FR-6)
+- [ ] `mh.py:549-556` `_set_output_file_`: undefined `__getfilename__`, `.split` on a list, unset `self.save_path`.
+- [ ] `mh.py:510-511` calls `self.write_error`/`self.write_output`, which don't exist (only `_write_error_`).
+
+### Dangerous code
+- [ ] Remove `eval` in `_check_parse_args` (`mh.py:378`) and the whole `ALLOWED_FUNCTIONS`/`_parse_args`/`arg_parser` block (`:365-437`). (FR-7)
+- [ ] `MessageHistory.__del__` clears history (`mh.py:283`). Delete it. (FR-8)
+- [ ] `__mul__` passes a list as `system_prompt` (`mh.py:309`). Fix or remove. (FR-8)
+- [ ] `__add__` mutates `self`. Decide: return a new instance (`__add__`) and add an in-place `__iadd__`.
+
+### Import-time side effects
+- [ ] Move logger handler setup (`mh.py:33-62`) into `setup_logging()`, called from `main()`. (FR-3)
+- [ ] Remove both FastAPI `app` constructions (`mh.py:147`, `:370`) and the `/files/` router from core. Park them in a `server` module. (FR-4)
+- [ ] Move `load_dotenv()` from module scope (`loop.py:10-15`) into `main()` with `override=False`. (FR-3, FR-21)
+
+### Housekeeping
+- [ ] `requirements.txt` is four concatenated freezes. Dedupe, and drop `dotenv` in favour of `python-dotenv`. (NFR-6)
+- [ ] Add `.gitignore` entries: `*.swp`, `*.log`, `messages.json`, `sessions/`, `.chatcomp/`.
+- [ ] Delete the dead "magic methods" that only call `super()`. (FR-5)
+- [ ] Rename `message_history/` (package) vs the history output directory collision. Resolved by M1 rename.
+
+## M1: Restructure
+
+- [ ] `pyproject.toml` with src layout `src/chatcomp/`, console script `chatcomp`, `__main__.py`, and an optional extra `[server]`. (FR-1, FR-4)
+- [ ] Split into modules (FR-2):
+  - [ ] `history.py`: `MessageHistory` (pure data, no I/O, no logging)
+  - [ ] `manager.py`: `MessageHistoryManager` (persistence via `formats`)
+  - [ ] `client.py`: `create_chat_completion`, plus the streaming and non-streaming handlers from `loop.py:34-294`
+  - [ ] `metrics.py`: `TurnMetrics`, timers, and token counting
+  - [ ] `logging_setup.py`: one-line formatter and per-session handlers
+  - [ ] `errors.py`: `fail_open` and `fail_open_wrapper`
+  - [ ] `session.py`: session directory and files
+  - [ ] `config.py`: precedence resolver
+  - [ ] `formats.py`: json/jsonl/md codecs and the codec registry
+  - [ ] `cli.py`: argparse
+  - [ ] `repl.py`: loop, slash commands, and the command registry
+- [ ] Order class members by convention: constants → `__init__` → properties → public (mutate/query/persist) → dunders → private. (FR-5)
+- [ ] Rename `_name_` helpers to public API or `_private`. (FR-6)
+- [ ] `MessageHistoryManager` is currently both a subclass of and a wrapper around `MessageHistory`. Pick composition only and drop the inheritance.
+- [ ] Tests: `tests/` with pytest. Set up ruff (incl. `S307`), and a GitHub Actions CI on push. (NFR-5)
+- [ ] Keep `openai-ccc-messaging-loop.py` as a thin shim that calls `chatcomp.cli:main`, with a deprecation note, for one release.
+
+## M2: Professional CLI core
+
+### Logging / output / errors
+- [ ] One-line formatter. Tracebacks are collapsed in `session.log` and kept in full in `errors.log`. (FR-9, FR-11)
+- [ ] Stop logging message bodies (`mh.py:336`, `:342`). Log metadata only. (FR-10)
+- [ ] `--echo` / `--echo-file`: echo messages separately from logs. (FR-12)
+- [ ] All diagnostics go to stderr. stdout is only for assistant output. (FR-13)
+- [ ] `-L/--log-level`, `-v/-q`. (FR-14)
+
+### Sessions
+- [ ] Session directory `YYYYMMDDTHHMMSSZ_<6hex>` under `$XDG_STATE_HOME/chatcomp/sessions`, with modes 0700/0600. (FR-15, NFR-4)
+- [ ] Files: `history.jsonl` (append and flush per message), `messages.json` (atomic per turn), `meta.json`, `session.log`, `errors.log`. (FR-16, FR-17)
+- [ ] Replace the exit-time filename prompt (`loop.py:298-325`) with `--save`/`/save`. (FR-18)
+- [ ] `--resume [id|path]` with `parent_session`. (FR-19)
+- [ ] `--load`/`/load` for .json/.jsonl/.md. (FR-20)
+
+### Config / system prompt
+- [ ] Precedence resolver: flag > env > .env (no override) > TTY prompt > default, recording the source per key. (FR-21)
+- [ ] Remove the hardcoded system prompt (`loop.py:343-349`, `mh.py:180`). Sources: `-s`, `-S`, `CHATCOMP_SYSTEM_PROMPT[_FILE]`, TTY prompt, then fallback `"You are a helpful assistant."`. (FR-22)
+- [ ] Remove the hardcoded opening user message (`loop.py:352-357`). (FR-23)
+- [ ] `--base-url`, `--model`, `--api-key-env`. Legacy env vars still work, with a deprecation warning. (FR-24)
+- [ ] `--show-config` and redacted config in `meta.json`. (FR-25, NFR-4)
+
+### CLI
+- [ ] argparse with groups, help, epilog examples, `--version`, and the alias table from FR-26. (FR-26, NFR-7)
+- [ ] Scriptable mode: `-p` / stdin → stdout, `--format text|json`, exit codes 0/1/2. (FR-27)
+- [ ] Slash commands mirroring flags. Command registry. readline completion and persistent input history. (FR-28, FR-35)
+
+### Formats
+- [ ] Markdown codec whose save→load round-trip is exact, including content with `## ` and fences. (FR-29)
+- [ ] `register_format()` codec registry. (FR-30)
+
+### Metrics
+- [ ] Streaming: TTFT (exists, `loop.py:133`), plus stream duration (first→last token) and total ms. (FR-31)
+- [ ] Non-streaming: total time-to-response (exists, `loop.py:185`), recorded in `meta.json`. (FR-32)
+- [ ] Token counts: provider `usage` when present (try `stream_options.include_usage`), otherwise estimated, and labelled. (FR-33)
+- [ ] Per-turn metrics to `meta.json.turns[]` and stderr, with `--no-metrics`. (FR-34)
+
+## Up next (see ROADMAP M3+)
+- [ ] `/ipython` launcher (IPython.embed with history/manager/session/client in the namespace)
+- [ ] `@` mentions (port the design in `add_file_reference_output.json`)
+- [ ] Cloudflare AI Search: `/chat/completions` + `/search` adapter
+- [ ] Shell completions, abbreviations, user command plugins
+- [ ] HTML codec · function calling/tools · FastAPI serve · MCP client/server
+- [ ] SPEC-03 `/change` → worktree (M6), then the PR and relaunch loop (M7)
+
+## Decisions needed (from spec Open Questions)
+- [ ] Package/import name `chatcomp`? (SPEC-02 OQ1)
+- [ ] Session root: XDG state dir or project-local? (SPEC-02 OQ2)
+- [ ] Token estimation: `tiktoken` extra or `chars/4`? (SPEC-02 OQ3)
+- [ ] `/undo` and append-only `history.jsonl`: tombstones? (SPEC-02 OQ4)
