@@ -38,3 +38,9 @@ def test_values_are_read_at_call_time(monkeypatch):
     assert load_settings().model == "first"
     monkeypatch.setenv("MODEL", "second")
     assert load_settings().model == "second"
+
+
+def test_api_key_is_not_in_repr():
+    s = load_settings({"HETZNER_INFERENCE_TOKEN": "secret-value"})
+    assert s.api_key == "secret-value"
+    assert "secret-value" not in repr(s)

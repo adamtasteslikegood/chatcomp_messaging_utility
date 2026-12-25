@@ -47,7 +47,8 @@ async def run(settings: Settings) -> None:
         settings.stream,
     )
     if not settings.api_key:
-        logger.warning("%s is not set; requests will likely fail.", settings.api_key_env)
+        # Plain text only: never pass key-related values to the logger.
+        logger.warning("HETZNER_INFERENCE_TOKEN is not set; requests will likely fail.")
 
     manager = MessageHistoryManager(MessageHistory())
     manager.set_system_message(_OPENING_SYSTEM_PROMPT)

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 __all__ = [
     "DEFAULT_BASE_URL",
@@ -32,8 +32,7 @@ class Settings:
     model: str = DEFAULT_MODEL
     stream: bool = True
     max_response_time_ms: int = DEFAULT_MAX_RESPONSE_TIME_MS
-    api_key: str | None = None
-    api_key_env: str = API_KEY_ENV
+    api_key: str | None = field(default=None, repr=False)  # keep the key out of logs
 
 
 def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
