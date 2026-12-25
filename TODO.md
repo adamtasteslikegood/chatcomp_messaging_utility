@@ -26,40 +26,40 @@ File references are to commit `ca9c8a1`. `loop.py` = `openai-ccc-messaging-loop.
 ### Import-time side effects
 - [x] Move logger handler setup into `setup_logging()`, called from `main()`. (FR-3) *Done: `loop.py` `main()` and the `message_history.py` `__main__` block each call it. Importing the package attaches no handlers.*
 - [x] Remove both FastAPI `app` constructions (`mh.py:147`, `:370`) and the `/files/` router from core. Park them in a `server` module. (FR-4)
-- [ ] ~~Move `load_dotenv()` into `main()`~~ **Deferred to M1 `config.py`.** `loop.py:24-27` reads the URL, model, stream and timeout from the environment at import, and the function defaults bind them, so moving the call alone would silently ignore `.env`. (FR-3, FR-21)
+- [x] ~~Move `load_dotenv()` into `main()`~~ **Done in M1:** `cli.main()` loads `.env`, then `config.load_settings()` reads the environment. Before: `loop.py:24-27` reads the URL, model, stream and timeout from the environment at import, and the function defaults bind them, so moving the call alone would silently ignore `.env`. (FR-3, FR-21)
 
 ### Housekeeping
 - [x] `requirements.txt` is four concatenated freezes. Dedupe, and drop `dotenv` in favour of `python-dotenv`. (NFR-6)
 - [x] Add `.gitignore` entries: `*.swp`, `*.log`, `messages.json`, `sessions/`, `.chatcomp/`.
 - [x] Delete the dead "magic methods" that only call `super()`. (FR-5)
-- [ ] Rename `message_history/` (package) vs the history output directory collision. Resolved by M1 rename.
+- [x] Rename `message_history/` (package) vs the history output directory collision. Resolved by the M1 rename to `chatcomp`.
 
 ### Found during M0 (not fixed; M0 scope was the listed crashes)
-- [ ] `mh.py` `__main__` command REPL: `parse_user_input` returns a string, which is then called as a function, and `manager.add_message(user_input)` passes 1 arg. Replaced by M1 `repl.py`.
-- [ ] `mh.py` `__main__` except-branch calls `manager.write_output()` with no text, and prints its "output file must be specified" error unconditionally.
-- [ ] `_set_filename_` passes the extension without a dot (`"json"`), so it is always rejected as invalid.
+- [x] *(Not ported in M1.)* `mh.py` `__main__` command REPL: `parse_user_input` returns a string, which is then called as a function, and `manager.add_message(user_input)` passes 1 arg. Replaced by M1 `repl.py`.
+- [x] *(Not ported in M1.)* `mh.py` `__main__` except-branch calls `manager.write_output()` with no text, and prints its "output file must be specified" error unconditionally.
+- [x] `_set_filename_` passes the extension without a dot (`"json"`), so it is always rejected as invalid. *Fixed in M1 `set_filename()`.*
 - [x] Logger no longer configured on import. The handler part of AC-2 is met; `load_dotenv` at import is still deferred to M1.
 
 ## M1: Restructure
 
-- [ ] `pyproject.toml` with src layout `src/chatcomp/`, console script `chatcomp`, `__main__.py`, and an optional extra `[server]`. (FR-1, FR-4)
+- [x] `pyproject.toml` with src layout `src/chatcomp/`, console script `chatcomp`, `__main__.py`, and an optional extra `[server]`. (FR-1, FR-4)
 - [ ] Split into modules (FR-2):
-  - [ ] `history.py`: `MessageHistory` (pure data, no I/O, no logging)
-  - [ ] `manager.py`: `MessageHistoryManager` (persistence via `formats`)
-  - [ ] `client.py`: `create_chat_completion`, plus the streaming and non-streaming handlers from `loop.py:34-294`
-  - [ ] `metrics.py`: `TurnMetrics`, timers, and token counting
-  - [ ] `logging_setup.py`: one-line formatter and per-session handlers
-  - [ ] `errors.py`: `fail_open` and `fail_open_wrapper`
-  - [ ] `session.py`: session directory and files
-  - [ ] `config.py`: precedence resolver
-  - [ ] `formats.py`: json/jsonl/md codecs and the codec registry
-  - [ ] `cli.py`: argparse
-  - [ ] `repl.py`: loop, slash commands, and the command registry
-- [ ] Order class members by convention: constants → `__init__` → properties → public (mutate/query/persist) → dunders → private. (FR-5)
-- [ ] Rename `_name_` helpers to public API or `_private`. (FR-6)
-- [ ] `MessageHistoryManager` is currently both a subclass of and a wrapper around `MessageHistory`. Pick composition only and drop the inheritance.
-- [ ] Tests: `tests/` with pytest. Set up ruff (incl. `S307`), and a GitHub Actions CI on push. (NFR-5)
-- [ ] Keep `openai-ccc-messaging-loop.py` as a thin shim that calls `chatcomp.cli:main`, with a deprecation note, for one release.
+  - [x] `history.py`: `MessageHistory` (pure data, no I/O, no logging)
+  - [x] `manager.py`: `MessageHistoryManager`. *Persistence via `formats` lands with `formats.py` in M2.*
+  - [x] `client.py`: `create_chat_completion`, plus the streaming and non-streaming handlers from `loop.py:34-294`
+  - [ ] `metrics.py`: `TurnMetrics`, timers, and token counting. *Moved to M2 (no code to move yet).*
+  - [x] `logging_setup.py`: shared `chatcomp` logger and `setup_logging()`. *One-line formatter and per-session handlers are M2.*
+  - [x] `errors.py`: `fail_open` and `fail_open_wrapper`
+  - [ ] `session.py`: session directory and files. *M2.*
+  - [~] `config.py`: reads the existing env names at call time. *The flag > env > prompt > default resolver is M2.*
+  - [ ] `formats.py`: json/jsonl/md codecs and the codec registry. *M2.*
+  - [~] `cli.py`: `--version` only. *Full argparse is M2.*
+  - [~] `repl.py`: the loop, behaviour unchanged. *Slash commands and the command registry are M2.*
+- [x] Order class members by convention: constants → `__init__` → properties → public (mutate/query/persist) → dunders → private. (FR-5)
+- [x] Rename `_name_` helpers to public API or `_private`. (FR-6)
+- [x] `MessageHistoryManager` is currently both a subclass of and a wrapper around `MessageHistory`. Pick composition only and drop the inheritance.
+- [x] Tests: `tests/` with pytest. Set up ruff (incl. `S307`), and a GitHub Actions CI on push. *NFR-5's 80% coverage target names M2 modules, so it is not claimed yet.*
+- [x] Keep `openai-ccc-messaging-loop.py` as a thin shim that calls `chatcomp.cli:main`, with a deprecation note, for one release.
 
 ## M2: Professional CLI core
 
@@ -108,7 +108,7 @@ File references are to commit `ca9c8a1`. `loop.py` = `openai-ccc-messaging-loop.
 - [ ] SPEC-03 `/change` → worktree (M6), then the PR and relaunch loop (M7)
 
 ## Decisions needed (from spec Open Questions)
-- [ ] Package/import name `chatcomp`? (SPEC-02 OQ1)
+- [~] Package/import name `chatcomp`? (SPEC-02 OQ1) *Assumed `chatcomp` for M1 (the spec's proposal). Renaming later is cheap.*
 - [x] Session root: project-local `.chatcomp/sessions`. Decided 2026-12-24. (SPEC-02 OQ2)
 - [ ] Token estimation: `tiktoken` extra or `chars/4`? (SPEC-02 OQ3)
 - [ ] `/undo` and append-only `history.jsonl`: tombstones? (SPEC-02 OQ4)
