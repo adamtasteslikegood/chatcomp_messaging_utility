@@ -113,3 +113,4 @@ File references are to commit `ca9c8a1`. `loop.py` = `openai-ccc-messaging-loop.
 - [ ] Token estimation: `tiktoken` extra or `chars/4`? (SPEC-02 OQ3)
 - [ ] `/undo` and append-only `history.jsonl`: tombstones? (SPEC-02 OQ4)
 - [ ] Timestamp the folder only, or every file in it too? (SPEC-02 OQ5)
+- [ ] Project root: always this checkout, or nearest `.git`/`pyproject.toml` above the working directory? Also decides where `.env` is read from. (SPEC-02 OQ6)
