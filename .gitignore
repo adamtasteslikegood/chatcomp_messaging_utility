@@ -1,10 +1,10 @@
-.env
+.env*
 .envrc
 euro-flash-example2 2.py
 .env
-.envrc
+!.env.example
 scratch.py
 .zed/settings.json
-.DS_Store
+*.DS_Store
 message_history/__pycache__/
 __pycache__/

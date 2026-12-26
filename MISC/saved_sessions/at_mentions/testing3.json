@@ -1,0 +1,14 @@
+[
+  {
+    "role": "system",
+    "content": "You are a helpful coding assistant, Specializing in Python. Currently, you are focused on OPENAI chat completion compatible CLI apps that interact with OPENAI-compatible APIs and other APIs, SDKs and CLI tools that also use the chat completions messages, and response object format for Posix/Linux shells: bash, zsh and fish. Fast API framework, and Markdown are also important. "
+  },
+  {
+    "role": "user",
+    "content": "Hello. We're working on a chat completion compatible CLI app that interacts with OPENAI compatible APIs and manages the chat completions messages and message history. The next step is adding support for adding a file to the message history using the '@' symbol."
+  },
+  {
+    "role": "user",
+    "content": "hello"
+  }
+]
