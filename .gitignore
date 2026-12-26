@@ -6,5 +6,18 @@ euro-flash-example2 2.py
 scratch.py
 .zed/settings.json
 .DS_Store
-message_history/__pycache__/
 __pycache__/
+
+# Runtime output (SPEC-02 M0)
+*.swp
+*.log
+/messages.json
+sessions/
+.chatcomp/
+
+# Build and tool caches (SPEC-02 M1)
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
