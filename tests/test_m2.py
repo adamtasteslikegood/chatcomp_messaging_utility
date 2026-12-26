@@ -1,0 +1,255 @@
+import asyncio
+import json
+import os
+from pathlib import Path
+
+import pytest
+
+from chatcomp import MessageHistory, MessageHistoryManager, formats
+from chatcomp.cli import main
+from chatcomp.config import Settings, load_settings
+from chatcomp.logging_setup import close_logging, logger
+from chatcomp.repl import completion
+from chatcomp.session import Session, resume_path
+from chatcomp.terminal import Terminal
+from chatcomp.tools import ToolSet
+
+
+@pytest.fixture(autouse=True)
+def isolated(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    for key in list(os.environ):
+        if key.startswith(("CHATCOMP_", "HETZNER_")) or key in {
+            "STREAM",
+            "MODEL",
+            "LOG_LEVEL",
+            "MAX_RESPONSE_TIME",
+            "CHAT_COMPLETIONS_URL",
+        }:
+            monkeypatch.delenv(key)
+    yield
+    close_logging()
+
+
+def test_modes_and_validation():
+    h = MessageHistory(message_format="parts")
+    h(("user", "hello"))
+    h(assistant="world")
+    assert h[1]["content"] == [{"type": "text", "text": "hello"}]
+    text = MessageHistory(message_format="text")
+    text.history = h.history
+    assert text[2]["content"] == "world"
+    image = {"type": "image_url", "image_url": {"url": "data:image/png;base64,abcd"}}
+    h.add_message("user", [image])
+    with pytest.raises(ValueError, match="Non-text"):
+        text.history = h.history
+    assert len(text) == 3
+    text[1] = h[1]
+    assert text[1]["content"] == "hello"
+    del text[text[1]]
+    assert text.get_last_message() in text
+    with pytest.raises(ValueError):
+        text.add_message("user", 42)
+
+
+@pytest.mark.parametrize("suffix", ["md", "markdown", "json", "jsonl"])
+def test_exact_transcripts(suffix):
+    m = MessageHistoryManager()
+    for value in (
+        "",
+        "## user\n\n```markdown\n👋\r\n```\n\n",
+        "a\u2028b\r\n",
+        "```````",
+        [{"type": "text", "text": "☺"}],
+    ):
+        m.add_message("user", value)
+    m.add_message("assistant", "", tool_calls=[{"id": "abc"}])
+    m.add_message("tool", "answer", tool_call_id="abc")
+    path = Path("space here") / f"log.{suffix}"
+    m.save_history_to_file(path)
+    assert path.stat().st_mode & 0o777 == 0o600
+    assert formats.load(path) == m.history
+    assert formats.decode_markdown(formats.encode_markdown([])) == []
+
+
+def test_bad_files_and_registry():
+    assert formats.decode_markdown("# notes")[0]["content"] == "# notes"
+    assert formats.decode_lines('bad\n{"role":"user","content":"yes"}')[0]["content"] == "yes"
+    with pytest.raises(ValueError):
+        formats.decode_markdown("## user\n\n```markdown\noops")
+    with pytest.raises(ValueError):
+        formats.validate({"role": "user"})
+    with pytest.raises(ValueError):
+        formats.codec(Path("f.xyz"))
+    formats.register_format(".custom", formats.encode_json, json.loads)
+    formats.save(Path("output.custom"), [])
+    assert formats.load(Path("output.custom")) == []
+
+
+def test_manager_output_and_delegation(capsys):
+    m = MessageHistoryManager()
+    m.set_system_message("test")
+    m.set_filename("answer.md").set_output_file("out/")
+    assert m.get_filename() == "answer.md" and m.get_file_extension() == ".md"
+    m.add_message("user", [{"type": "text", "text": "only content"}])
+    m.write_output(m.get_last_message())
+    m.log_messages()
+    assert Path(m.get_output_file()).read_text() == "only content"
+    assert capsys.readouterr().out == ""
+    assert m.get_system_message() == m.get_message_by_index(0) == m[0]
+    assert m[1] in m and list(m) == m.get_history()
+    assert m.remove_message_by_index(1)
+    assert not m.clear_history().history
+
+
+def test_flags_env_and_config(monkeypatch, capsys):
+    Path(".env").write_text(
+        "CHATCOMP_SYSTEM_PROMPT=local\nCHATCOMP_API_KEY=sk-test-123456789\nCHATCOMP_STREAM=0\n"
+    )
+    monkeypatch.setenv("CHATCOMP_SYSTEM_PROMPT", "export")
+    monkeypatch.setenv("CHATCOMP_MODEL", "preferred")
+    monkeypatch.setenv("MODEL", "old")
+    for flags, expected in (([], "export"), (["-s", "flag"], "flag")):
+        assert main(["--show-config", *flags]) == 0
+        output = capsys.readouterr()
+        data = json.loads(output.out)
+        assert data["system"] == expected and data["model"] == "preferred"
+        assert not data["stream"] and data["source"]["stream"] == "dotenv"
+        assert data["api_key"] == "sk-…6789"
+        assert output.err.count("deprecated") == 1
+    Path("rules").write_text("file")
+    s = load_settings(
+        {"CHATCOMP_SYSTEM_PROMPT": "env", "ALT": "abc"},
+        flags={"system_file": "rules", "api_key_env": "ALT", "verbose": 2},
+    )
+    assert s.api_key == "abc" and s.system == "file" and s.log_level == "DEBUG"
+    assert main(["--show-config", "-S", "missing"]) == 2
+    assert load_settings({}, flags={"system_file": "missing"}, interactive=True).source["system"] == "default"
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("BASE_URL", "ftp://x"),
+        ("STREAM", "x"),
+        ("TIMEOUT_MS", "0"),
+        ("MODEL", ""),
+        ("LOG_LEVEL", "bad"),
+        ("COLOR", "x"),
+    ],
+)
+def test_invalid_settings(key, value):
+    with pytest.raises(ValueError):
+        load_settings({"CHATCOMP_" + key: value})
+
+
+def test_journal_replay_and_redaction(tmp_path):
+    root = tmp_path / "sessions"
+    secret = "sk-test-123456789"  # noqa: S105 - fictitious test value
+    session = Session(Settings(api_key=secret, session_dir=str(root)), echo_file="echo.md")
+    h = MessageHistory()
+    session.append(h[0])
+    session.append({"role": "user", "content": "undo me"})
+    session.replace(h.history)
+    session.append({"role": "assistant", "content": "partial"}, partial=True)
+    try:
+        raise RuntimeError(secret + "\nline 2")
+    except RuntimeError:
+        logger.exception("Example\ntraceback")
+    session.finish(h.history)
+    directory = session.directory
+    assert directory.stat().st_mode & 0o777 == 0o700
+    assert {p.name for p in directory.iterdir()} == {
+        "history.jsonl",
+        "meta.json",
+        "messages.json",
+        "session.log",
+        "errors.log",
+    }
+    for file in directory.iterdir():
+        assert file.stat().st_mode & 0o777 == 0o600
+        assert secret not in file.read_text()
+    diagnostic = (directory / "session.log").read_text()
+    assert "undo me" not in diagnostic and "Traceback" not in diagnostic
+    assert "Traceback" in (directory / "errors.log").read_text()
+    assert "undo me" in Path("echo.md").read_text()
+    assert formats.load(resume_path(root, "")) == h.history
+    assert resume_path(root, session.id) == directory / "history.jsonl"
+    assert main(["-p", "one"]) == 2
+
+
+def test_session_disk_failures(monkeypatch):
+    Path("occupied").touch()
+    assert Session(Settings(session_dir="occupied")).directory is None
+    s = Session(Settings())
+    with monkeypatch.context() as patch:
+
+        def full(*args):
+            raise OSError("full")
+
+        patch.setattr("chatcomp.session.append_file", full)
+        patch.setattr(formats, "atomic_write", full)
+        s.append({"role": "user", "content": "x"})
+        s.snapshot([])
+    s.snapshot([])
+    assert formats.load(s.directory / "history.jsonl") == []
+
+
+def test_terminal_and_completion(monkeypatch):
+    assert completion("/he", "/he", 0) == "/help"
+    ui = Terminal(Settings(theme="nerd", color="always"))
+    assert "" in ui.prompt(1) and "\033[" in ui.prompt(1)
+    monkeypatch.setenv("NO_COLOR", "1")
+    assert "\033[" not in Terminal(Settings(theme="powerline")).prompt(2)
+
+
+def test_tool_denial():
+    tools = ToolSet(None, {"lookup": {}}, set())
+
+    def call(name, arg):
+        return asyncio.run(tools.call({"function": {"name": name, "arguments": arg}}, lambda *_: False))
+
+    assert "declined" in call("lookup", "{}")
+    assert "unavailable" in call("other", "{}")
+    assert "JSON" in call("lookup", "[]")
+
+
+def test_interactive_session(fake_client, monkeypatch, capsys):
+    from contextlib import asynccontextmanager
+
+    import openai
+
+    fake = fake_client(pieces=["hello"])
+
+    @asynccontextmanager
+    async def client(**kwargs):
+        yield fake
+
+    monkeypatch.setattr(openai, "AsyncOpenAI", client)
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    monkeypatch.setenv("CHATCOMP_API_KEY", "fake-key")
+    lines = iter(
+        [
+            "be brief",
+            "/model updated",
+            "/metrics off",
+            "first",
+            "/save output.md",
+            "/write answer.md",
+            "/undo",
+            "/load output.md",
+            "/clear",
+            "/exit",
+        ]
+    )
+    monkeypatch.setattr("builtins.input", lambda: next(lines))
+    assert main(["--theme", "nerd", "--color", "always"]) == 0
+    result = capsys.readouterr()
+    assert result.out == "hello\n" and "" in result.err
+    assert Path("answer.md").read_text() == "hello"
+    (request,) = fake.chat.completions.calls
+    assert request["model"] == "updated"
+    messages = formats.load(Path("output.md"))
+    assert request["messages"] == messages[:2]
+    assert [m["content"] for m in messages] == ["be brief", "first", "hello"]
+    assert formats.load(resume_path(Path(".chatcomp/sessions"), "")) == messages[:1]

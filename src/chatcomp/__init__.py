@@ -9,7 +9,8 @@ from __future__ import annotations
 from importlib.metadata import PackageNotFoundError, version
 
 from .errors import fail_open, fail_open_wrapper
-from .history import MessageHistory
+from .formats import register_format
+from .history import Content, Message, MessageFormat, MessageHistory
 from .logging_setup import logger, setup_logging
 from .manager import MessageHistoryManager
 
@@ -19,6 +20,10 @@ except PackageNotFoundError:  # running from a source checkout without installin
     __version__ = "0.0.0+unknown"
 
 __all__ = [
+    "Content",
+    "Message",
+    "MessageFormat",
+    "register_format",
     "MessageHistory",
     "MessageHistoryManager",
     "__version__",

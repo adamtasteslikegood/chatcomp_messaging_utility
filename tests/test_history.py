@@ -7,9 +7,7 @@ from chatcomp import MessageHistory
 
 def test_default_system_prompt():
     h = MessageHistory()
-    assert h.get_messages() == [
-        {"role": "system", "content": "You are a helpful assistant, specializing in coding."}
-    ]
+    assert h.get_messages() == [{"role": "system", "content": "You are a helpful assistant."}]
 
 
 def test_custom_system_prompt_and_add():

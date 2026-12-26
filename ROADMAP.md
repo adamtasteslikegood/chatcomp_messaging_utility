@@ -21,6 +21,8 @@ Fix broken and dangerous code paths, remove import-time side effects, and clean 
 Use a `pyproject.toml` src layout with a `chatcomp` package, split it into modules, order class members by convention, and add the `chatcomp` console script. Add tests, ruff, and CI.
 
 ### M2: Professional CLI core · SPEC-02 FR-9..FR-34
+
+Implemented, including the command and codec extension points. This pass also includes color themes, Nerd Font and Powerline prompts, multiline entry, file input and answer-only Markdown export.
 - **Logging and storage:** one line per log record, separate log and error files, and per-session timestamped folders that write each message as it arrives.
 - **Configuration:** values resolve as flag, then env, then prompt, then default. There is no hardcoded system prompt; the fallback is `"You are a helpful assistant."`.
 - **CLI:** full argparse with aliases, scriptable `-p`/stdin mode, and slash commands with readline completion.
@@ -34,11 +36,12 @@ Use a `pyproject.toml` src layout with a `chatcomp` package, split it into modul
 
 ### M4: Richer I/O
 - HTML output, registered as a codec (FR-30).
-- Function calling and tool use, through `tool` role messages and `tool_call_id`.
+- Function calling with `tool` role messages and `tool_call_id` landed early in M2 for MCP tools.
 
 ### M5: Server and protocol modes
 - FastAPI backend mode (`chatcomp serve`). An OpenAI-compatible proxy that records sessions, with session browsing.
-- An MCP client, so the REPL can call MCP tools, and an MCP server that exposes history and session operations to other agents.
+- The MCP client landed early in M2 with stdio and Streamable HTTP. An MCP server exposing session operations remains planned.
+- Explore a full-screen TUI only if the readline interface needs richer navigation. Keep scripted CLI operation independent.
 
 ### M6: The app is the IDE, Part I · SPEC-03 FR-1..FR-12
 `/change` builds a source pack and requests a structured `ChangeSet`: markdown explanation, diffs, and metadata. The app validates the patch, applies it in a new worktree, commits it, and saves the patches and diffs to the session.

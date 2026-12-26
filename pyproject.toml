@@ -9,17 +9,19 @@ description = "Manage chat-completions message history from Python and an intera
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
-    "openai>=1.40",
-    "python-dotenv>=1.0",
+    "openai==3.62.2",
+    "python-dotenv==1.2.4",
 ]
 
 [project.optional-dependencies]
+mcp = ["mcp>=1.30,<2"]
 server = [
     "fastapi>=0.110",
     "python-multipart>=0.0.9",
     "uvicorn>=0.29",
 ]
 dev = [
+    "coverage>=7",
     "pytest>=8",
     "ruff>=0.6",
 ]

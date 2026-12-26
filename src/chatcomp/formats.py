@@ -1,0 +1,133 @@
+"""Transcript codecs and private, atomic UTF-8 file operations."""
+
+import json
+import os
+import re
+import tempfile
+from collections.abc import Callable
+from pathlib import Path
+
+from .history import Message, normalize
+from .logging_setup import logger
+
+_CODECS: dict[str, tuple[Callable, Callable]] = {}
+
+
+def register_format(ext: str, encoder: Callable, decoder: Callable) -> None:
+    _CODECS["." + ext.lower().lstrip(".")] = encoder, decoder
+
+
+def codec(path: Path) -> tuple[Callable, Callable]:
+    ext = path.suffix.lower() or ".json"
+    if ext not in _CODECS:
+        raise ValueError(f"Unsupported format {ext}. Choose {', '.join(_CODECS)}")
+    return _CODECS[ext]
+
+
+def encode_json(messages):
+    return json.dumps(messages, ensure_ascii=False, indent=2) + "\n"
+
+
+def encode_lines(messages):
+    return "".join(json.dumps(m, ensure_ascii=False) + "\n" for m in messages)
+
+
+def decode_lines(text):
+    messages = []
+    for number, line in enumerate(text.split("\n"), 1):
+        if not line.strip():
+            continue
+        try:
+            item = json.loads(line)
+            if isinstance(item, dict) and "role" not in item and "replace_history" in item:
+                messages = validate(item["replace_history"])
+            elif isinstance(item, dict) and "ts" in item and "index" in item:
+                if not item.get("partial"):
+                    messages.append(normalize({k: v for k, v in item.items() if k not in ("ts", "index")}))
+            else:
+                messages.append(normalize(item))
+        except ValueError:
+            logger.warning("Skipping invalid JSONL line %d", number)
+    return messages
+
+
+def encode_markdown(messages):
+    """Choose a longer fence than any run in the body, preserving even final newlines."""
+    blocks = []
+    for msg in messages:
+        role = msg["role"]
+        if "\n" in role or "\r" in role:
+            raise ValueError("Invalid Markdown role")
+        body = msg["content"]
+        info = "markdown"
+        if not isinstance(body, str) or len(msg) > 2:
+            info = "chatcomp-json"
+            body = json.dumps({k: v for k, v in msg.items() if k != "role"}, indent=2, ensure_ascii=False)
+        fence = "`" * (1 + max([2, *(len(run) for run in re.findall(r"`+", body))]))
+        blocks.append(f"## {role}\n\n{fence}{info}\n{body}\n{fence}\n\n")
+    return "".join(blocks) or "<!-- chatcomp empty -->\n"
+
+
+_HEADER = re.compile(r"## ([^\n]+)\n\n(`{3,})(markdown|chatcomp-json)\n")
+
+
+def decode_markdown(text):
+    if text == "<!-- chatcomp empty -->\n":
+        return []
+    if not _HEADER.match(text):
+        logger.warning("Reading plain Markdown as one user message")
+        return [{"role": "user", "content": text}]
+    messages = []
+    pos = 0
+    while pos < len(text):
+        match = _HEADER.match(text, pos)
+        if not match:
+            raise ValueError("Expected a chatcomp role heading")
+        role, fence, info = match.groups()
+        end = text.find("\n" + fence, match.end())
+        if end < 0:
+            raise ValueError("Missing closing Markdown fence")
+        body = text[match.end() : end]
+        fields = json.loads(body) if info == "chatcomp-json" else {"content": body}
+        if not isinstance(fields, dict):
+            raise ValueError("Invalid message fields")
+        messages.append({**fields, "role": role})
+        pos = end + 1 + len(fence)
+        while text[pos : pos + 1] == "\n":
+            pos += 1
+    return messages
+
+
+def validate(items):
+    if not isinstance(items, list):
+        raise ValueError("Expected an array of messages")
+    return [normalize(m) for m in items]
+
+
+def load(path: Path) -> list[Message]:
+    _, decode = codec(path)
+    return validate(decode(path.read_bytes().decode("utf-8")))
+
+
+def atomic_write(path: Path, text: str):
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as temp:
+        try:
+            temp.write(text.encode("utf-8"))
+            temp.flush()
+            os.fsync(temp.fileno())
+            temp.close()
+            os.replace(temp.name, path)
+        finally:
+            Path(temp.name).unlink(missing_ok=True)
+
+
+def save(path: Path, messages: list[Message]):
+    encode, _ = codec(path)
+    atomic_write(path, encode(messages))
+
+
+register_format("json", encode_json, json.loads)
+register_format("jsonl", encode_lines, decode_lines)
+for extension in ("md", "markdown"):
+    register_format(extension, encode_markdown, decode_markdown)
