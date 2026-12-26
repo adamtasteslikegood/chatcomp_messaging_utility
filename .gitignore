@@ -1,11 +1,9 @@
-.env
-.envrc
-euro-flash-example2 2.py
+.env*
 .env
 .envrc
 scratch.py
 .zed/settings.json
-.DS_Store
+*.DS_Store
 __pycache__/
 
 # Runtime output (SPEC-02 M0)
