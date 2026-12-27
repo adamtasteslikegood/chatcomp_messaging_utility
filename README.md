@@ -2,28 +2,49 @@
 
 Chat with an OpenAI-compatible provider, keep a local conversation journal and export Markdown you can load again.
 
-## Start a conversation
+## Install and check the CLI
 
-Use Python 3.12 or newer. From this checkout, run
+Use Git and Python 3.12 or newer. In a POSIX shell, start from a fresh checkout.
 
 ```sh
+git clone https://github.com/adamtasteslikegood/chatcomp_messaging_utility.git
+cd chatcomp_messaging_utility
 python -m venv .venv
-source .venv/bin/activate
-python -m pip install -e ".[dev,mcp]"
-cp -n env.example .env
+. .venv/bin/activate
+python -m pip install .
+chatcomp --version
+chatcomp --help
+chatcomp --show-config
 ```
 
-Set `CHATCOMP_API_KEY` in your project’s `.env`. Check `CHATCOMP_BASE_URL` and `CHATCOMP_MODEL` before sending messages. Their compatibility defaults are `https://inference.hetzner.com/v1` and `zai-org/GLM-5.3-Flash`. Use `--api-key-env NAME` to read a different variable. Install with `pip install -e .` for the core CLI alone.
+These checks make no inference requests and require no key. On Windows PowerShell, activate with `.\.venv\Scripts\Activate.ps1`. For an editable install with test tools and MCP, see [Contributing](CONTRIBUTING.md).
+
+## Start a conversation
+
+Copy [env.example](env.example) to `.env` if you don't have one. Set `CHATCOMP_API_KEY`, `CHATCOMP_BASE_URL` and `CHATCOMP_MODEL` for **the same provider**. The compatibility defaults are `https://inference.hetzner.com/v1` and `zai-org/GLM-5.3-Flash`. Use the API root including the version. The SDK appends `/chat/completions` and chatcomp removes a trailing copy if present.
 
 ```sh
 chatcomp --show-config
-chatcomp --help
-chatcomp --nerd-font
+chatcomp
 ```
+
+Check the resolved host before sending a message. The key appears as `[redacted]` when configured. The output can still contain your system prompt and local paths, so keep it private.
 
 At the system prompt, type instructions or press Enter for “You are a helpful assistant.” The next prompt waits for your first message. If the key is missing, the terminal asks for it with input hidden. No opening request runs on its own.
 
 The default prompt shows the model, streaming state and turn number. For the segmented prompt with icons, select a Nerd Font in your terminal and set `CHATCOMP_THEME=nerd`. Use `--powerline` for segments without icons or `--theme plain --no-color` for simple text. Automatic color respects `NO_COLOR` and redirected stderr.
+
+### Use Hugging Face serverless
+
+With the [Hugging Face CLI](https://huggingface.co/docs/huggingface_hub/guides/cli) signed in and a token allowed to call [Inference Providers](https://huggingface.co/docs/inference-providers), pass the token to this process only. The following prompt uses provider credits. To preview the configuration without a request, replace `-p 'What is JSONL?'` with `--show-config`.
+
+```sh
+HF_TOKEN="$(hf auth token)" chatcomp -n --api-key-env HF_TOKEN \
+  --base-url https://router.huggingface.co/v1 \
+  --model 'openai/gpt-oss-20b:cheapest' -p 'What is JSONL?'
+```
+
+If you already export `HF_TOKEN`, omit the assignment. Choose a [model with a live provider](https://huggingface.co/models?inference_provider=all). A model's Hub repository alone does not guarantee serverless availability.
 
 ## Run once or keep chatting
 
@@ -77,7 +98,7 @@ MessageHistoryManager(history).save_history_to_file("notes.md")
 
 ## MCP function calling
 
-Install the `mcp` extra and choose one trusted server. A stdio command launches a local process. Streamable HTTP connects to a URL. Server tool definitions go to the model and tool results become conversation context.
+Install with `python -m pip install ".[mcp]"` and choose one trusted server. A stdio command launches a local process. Streamable HTTP connects to a URL. Server tool definitions go to the model and tool results become conversation context.
 
 ```sh
 chatcomp --mcp-stdio 'python tools.py'
@@ -87,13 +108,8 @@ chatcomp --mcp-http http://127.0.0.1:8000/mcp --allow-tool lookup -p 'Look up it
 
 Interactive calls show the function and arguments and default to declining. Repeat `--allow-tool NAME` to preapprove exact names. Scripts expose only explicitly allowed functions. Tool-enabled requests use non-streaming responses for complete arguments, with a limit of eight tool rounds per user turn. This is an MCP client. Hosting an MCP server remains on the [roadmap](ROADMAP.md).
 
-## Develop
+## Contribute
 
-```sh
-ruff check .
-ruff format --check .
-coverage run -m pytest
-coverage report -m
-```
+See [Contributing](CONTRIBUTING.md) for local checks, [the roadmap](ROADMAP.md) for milestones and [the security policy](SECURITY.md) for reporting vulnerabilities. Ask setup questions in [Discussions](https://github.com/adamtasteslikegood/chatcomp_messaging_utility/discussions).
 
-The integration tests run against loopback fixtures. See [TODO.md](TODO.md) and [the project specs](docs/specs) for milestones. `python -m chatcomp` and the deprecated `openai-ccc-messaging-loop.py` shim launch the same CLI.
+`python -m chatcomp` and the deprecated `openai-ccc-messaging-loop.py` shim launch the same CLI.

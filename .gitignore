@@ -1,6 +1,5 @@
 .env*
-.env
-.envrc
+.venv/
 scratch.py
 .zed/settings.json
 *.DS_Store

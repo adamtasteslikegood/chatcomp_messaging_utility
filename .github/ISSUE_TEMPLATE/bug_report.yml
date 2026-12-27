@@ -1,0 +1,30 @@
+name: Bug report
+description: Reproduce a problem with the CLI or Python package.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For a vulnerability, follow the [security policy](https://github.com/adamtasteslikegood/chatcomp_messaging_utility/security/policy).
+        Use invented messages. Omit credentials, private URLs, config dumps, logs and transcripts.
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Include a small command or Python example and any relevant flags.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Expected and actual results
+      description: Include the exit code and a sanitized error if relevant.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Versions and operating system
+      description: Include chatcomp --version or a commit, python --version and the OS.
+    validations:
+      required: true
