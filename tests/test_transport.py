@@ -2,6 +2,7 @@
 
 import io
 import json
+import os
 import shlex
 import sys
 import threading
@@ -78,6 +79,17 @@ def provider(tmp_path, monkeypatch):
         finally:
             server.shutdown()
             thread.join()
+
+
+@pytest.mark.parametrize("legacy", [True, False])
+def test_completion_path_is_appended_once(provider, monkeypatch, legacy):
+    endpoint = os.environ["CHATCOMP_BASE_URL"] + "/chat/completions/"
+    if legacy:
+        monkeypatch.delenv("CHATCOMP_BASE_URL")
+        monkeypatch.setenv("CHAT_COMPLETIONS_URL", endpoint)
+    args = [] if legacy else ["--base-url", endpoint]
+    assert main([*args, "-p", "test", "--no-stream"]) == 0
+    assert [call["_path"] for call in provider] == ["/v1/chat/completions"]
 
 
 def test_stream_and_resume(provider, capsys):
@@ -165,7 +177,6 @@ app.run()
 
 def test_endpoint(provider, monkeypatch):
     import asyncio
-    import os
 
     from openai import AsyncOpenAI
 

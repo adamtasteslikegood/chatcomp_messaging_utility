@@ -115,7 +115,8 @@ def test_flags_env_and_config(monkeypatch, capsys):
         data = json.loads(output.out)
         assert data["system"] == expected and data["model"] == "preferred"
         assert not data["stream"] and data["source"]["stream"] == "dotenv"
-        assert data["api_key"] == "sk-…6789"
+        assert data["api_key"] == "[redacted]"
+        assert "6789" not in output.out + output.err
         assert output.err.count("deprecated") == 1
     Path("rules").write_text("file")
     s = load_settings(
@@ -127,10 +128,35 @@ def test_flags_env_and_config(monkeypatch, capsys):
     assert load_settings({}, flags={"system_file": "missing"}, interactive=True).source["system"] == "default"
 
 
+def test_credential_sources_and_warnings(monkeypatch, capsys):
+    assert load_settings({}).public()["api_key"] is None
+    monkeypatch.setenv("HETZNER_INFERENCE_TOKEN", "legacy-fixture-tail")
+    monkeypatch.setenv("MAX_RESPONSE_TIME", "1500")
+    assert main(["--show-config"]) == 0
+    output = capsys.readouterr()
+    config = json.loads(output.out)
+    assert config["api_key"] == "[redacted]"
+    assert config["max_response_time_ms"] == 1500
+    assert "tail" not in output.out + output.err
+    assert output.err.count("HETZNER_INFERENCE_TOKEN is deprecated. Use CHATCOMP_API_KEY.") == 1
+    assert output.err.count("MAX_RESPONSE_TIME is deprecated. Use CHATCOMP_TIMEOUT_MS.") == 1
+
+    monkeypatch.setenv("ALT_TOKEN", "provider-fixture-tail")
+    monkeypatch.setenv("CHATCOMP_SYSTEM_PROMPT", "Example provider-fixture-tail")
+    assert main(["--api-key-env", "ALT_TOKEN", "--show-config"]) == 0
+    output = capsys.readouterr()
+    config = json.loads(output.out)
+    assert config["api_key_env"] == "ALT_TOKEN"
+    assert config["system"] == "Example [redacted]"
+    assert "tail" not in output.out + output.err
+    assert "HETZNER_INFERENCE_TOKEN" not in output.err
+
+
 @pytest.mark.parametrize(
     ("key", "value"),
     [
         ("BASE_URL", "ftp://x"),
+        ("BASE_URL", "https://:password@example.org/v1"),
         ("STREAM", "x"),
         ("TIMEOUT_MS", "0"),
         ("MODEL", ""),
@@ -145,11 +171,12 @@ def test_invalid_settings(key, value):
 
 def test_journal_replay_and_redaction(tmp_path):
     root = tmp_path / "sessions"
-    secret = "sk-test-123456789"  # noqa: S105 - fictitious test value
+    secret = "test-credential-TAIL"  # noqa: S105 - fictitious test value
     session = Session(Settings(api_key=secret, session_dir=str(root)), echo_file="echo.md")
     h = MessageHistory()
     session.append(h[0])
     session.append({"role": "user", "content": "undo me"})
+    session.append({"role": "user", "content": [{"type": "text", "text": secret}]})
     session.replace(h.history)
     session.append({"role": "assistant", "content": "partial"}, partial=True)
     try:
@@ -168,7 +195,9 @@ def test_journal_replay_and_redaction(tmp_path):
     }
     for file in directory.iterdir():
         assert file.stat().st_mode & 0o777 == 0o600
-        assert secret not in file.read_text()
+        assert "TAIL" not in file.read_text()
+    assert "TAIL" not in Path("echo.md").read_text()
+    assert "[redacted]" in Path("echo.md").read_text()
     diagnostic = (directory / "session.log").read_text()
     assert "undo me" not in diagnostic and "Traceback" not in diagnostic
     assert "Traceback" in (directory / "errors.log").read_text()

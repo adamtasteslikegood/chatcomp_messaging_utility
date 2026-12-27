@@ -4,7 +4,7 @@ import os
 import re
 import sys
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field, fields
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -14,6 +14,7 @@ DEFAULT_BASE_URL = "https://inference.hetzner.com/v1"
 DEFAULT_MODEL = "zai-org/GLM-5.3-Flash"
 DEFAULT_MAX_RESPONSE_TIME_MS = 360_000
 API_KEY_ENV = "CHATCOMP_API_KEY"
+REDACTED = "[redacted]"
 LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
 
 
@@ -56,11 +57,10 @@ class Settings:
     def redact(self, text: str) -> str:
         if not self.api_key:
             return text
-        suffix = self.api_key[-4:] if len(self.api_key) > 7 else ""
         if len(self.api_key) < 8:
             # Short local placeholders like "x" occur in unrelated words.
-            return re.sub(r"(?<![\w-])" + re.escape(self.api_key) + r"(?![\w-])", "sk-…", text)
-        return text.replace(self.api_key, "sk-…" + suffix)
+            return re.sub(r"(?<![\w-])" + re.escape(self.api_key) + r"(?![\w-])", REDACTED, text)
+        return text.replace(self.api_key, REDACTED)
 
     def sanitize(self, value):
         """Redact values before serializing so secrets cannot corrupt JSON field names."""
@@ -71,11 +71,8 @@ class Settings:
         return self.redact(value) if isinstance(value, str) else value
 
     def public(self):
-        data = asdict(self)
-        data["api_key"] = self.redact(self.api_key) if self.api_key else None
-        for name, value in data.items():
-            if isinstance(value, str) and name != "api_key":
-                data[name] = self.redact(value)
+        data = {f.name: self.sanitize(getattr(self, f.name)) for f in fields(self) if f.name != "api_key"}
+        data["api_key"] = REDACTED if self.api_key else None
         return data
 
 
@@ -85,11 +82,11 @@ def load_settings(environ: Mapping[str, str] | None = None, *, flags=None, doten
     result = Settings()
 
     def resolve(name, default, key=None, legacy=None):
-        key = key or "CHATCOMP_" + name.upper()
+        standard = "CHATCOMP_TIMEOUT_MS" if name == "max_response_time_ms" else "CHATCOMP_" + name.upper()
         if legacy and any(layer.get(legacy) for _, layer in layers[1:]):
-            print(f"Warning: {legacy} is deprecated. Use {key}.", file=sys.stderr)
+            print(f"Warning: {legacy} is deprecated. Use {standard}.", file=sys.stderr)
         for source, layer in layers:
-            candidate = name if source == "flag" else key
+            candidate = name if source == "flag" else key or standard
             value = layer.get(candidate)
             if value is not None:
                 result.source[name] = source
@@ -103,8 +100,17 @@ def load_settings(environ: Mapping[str, str] | None = None, *, flags=None, doten
     result.model = resolve("model", DEFAULT_MODEL, legacy="MODEL")
     result.base_url = resolve("base_url", DEFAULT_BASE_URL, legacy="CHAT_COMPLETIONS_URL").rstrip("/")
     url = urlsplit(result.base_url)
-    if url.scheme not in ("http", "https") or not url.hostname or url.username or url.query or url.fragment:
+    if (
+        url.scheme not in ("http", "https")
+        or not url.hostname
+        or url.username is not None
+        or url.query
+        or url.fragment
+    ):
         raise ValueError("Use an HTTP(S) base URL without credentials, query or fragment")
+    # Older CHAT_COMPLETIONS_URL values may already contain the SDK's route.
+    if url.path.endswith("/chat/completions"):
+        result.base_url = result.base_url.removesuffix("/chat/completions")
     if not result.model.strip():
         raise ValueError("Model cannot be empty")
     result.api_key_env = resolve("api_key_env", API_KEY_ENV)
@@ -115,9 +121,7 @@ def load_settings(environ: Mapping[str, str] | None = None, *, flags=None, doten
     result.stream = boolean(resolve("stream", True, legacy="STREAM"))
     result.metrics = boolean(resolve("metrics", True))
     result.max_response_time_ms = int(
-        resolve(
-            "max_response_time_ms", DEFAULT_MAX_RESPONSE_TIME_MS, "CHATCOMP_TIMEOUT_MS", "MAX_RESPONSE_TIME"
-        )
+        resolve("max_response_time_ms", DEFAULT_MAX_RESPONSE_TIME_MS, legacy="MAX_RESPONSE_TIME")
     )
     if result.max_response_time_ms <= 0:
         raise ValueError("Timeout must be positive")
