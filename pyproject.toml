@@ -23,7 +23,7 @@ server = [
 dev = [
     "coverage>=7",
     "pytest>=8",
-    "ruff>=0.6",
+    "ruff==0.17.8",
 ]
 
 [project.scripts]
@@ -35,6 +35,20 @@ where = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"
+
+[tool.coverage.run]
+source = ["chatcomp"]
+
+[tool.coverage.report]
+include = [
+    "*/chatcomp/history.py",
+    "*/chatcomp/manager.py",
+    "*/chatcomp/formats.py",
+    "*/chatcomp/config.py",
+    "*/chatcomp/session.py",
+]
+fail_under = 80
+show_missing = true
 
 [tool.ruff]
 line-length = 110
