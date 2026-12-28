@@ -72,6 +72,21 @@ def test_exact_transcripts(suffix):
     assert formats.decode_markdown(formats.encode_markdown([])) == []
 
 
+def test_markdown_crlf_framing_preserves_roles_and_body_bytes():
+    messages = [
+        {"role": "system", "content": "sample"},
+        {"role": "user", "content": [{"type": "text", "text": "line\nnext"}]},
+        {"role": "assistant", "content": "first\n## user\n```\n"},
+    ]
+    path = Path("windows.md")
+    path.write_bytes(formats.encode_markdown(messages).replace("\n", "\r\n").encode())
+    assert formats.load(path) == [
+        *messages[:2],
+        {"role": "assistant", "content": "first\r\n## user\r\n```\r\n"},
+    ]
+    assert formats.decode_markdown("<!-- chatcomp empty -->\r\n") == []
+
+
 def test_bad_files_and_registry():
     assert formats.decode_markdown("# notes")[0]["content"] == "# notes"
     assert formats.decode_lines('bad\n{"role":"user","content":"yes"}')[0]["content"] == "yes"
