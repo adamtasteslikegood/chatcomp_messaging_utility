@@ -307,12 +307,19 @@ async def run(settings: Settings, args, prompt) -> int:
     if args.resume is not None:
         path = resume_path(root, args.resume)
         parent = path.parent.name
-    if args.save:
-        formats.codec(file_arg(args.save))
-        if args.echo_file and file_arg(args.echo_file).resolve() == file_arg(args.save).resolve():
-            raise ValueError("Use different paths for --save and --echo-file")
+    save = file_arg(args.save) if args.save else None
+    if save:
+        formats.codec(save)
     if args.echo_file:
-        args.echo_file = str(file_arg(args.echo_file))
+        echo = file_arg(args.echo_file)
+        # Initial context is echoed too. Reject aliases before opening a session.
+        for other in (path, save):
+            if other and (
+                echo.resolve() == other.resolve()
+                or (echo.exists() and other.exists() and echo.samefile(other))
+            ):
+                raise ValueError("Use a separate --echo-file from the input history and --save file")
+        args.echo_file = str(echo)
     if args.chat and not settings.api_key:
         settings.api_key = getpass.getpass(f"{settings.api_key_env} (hidden) ")
         if not settings.api_key:
@@ -351,9 +358,9 @@ async def run(settings: Settings, args, prompt) -> int:
         status = 1
     finally:
         session.finish(manager.history)
-        if args.save:
+        if save:
             try:
-                formats.save(file_arg(args.save), manager.history)
+                formats.save(save, manager.history)
             except OSError:
                 logger.error("Cannot save transcript", exc_info=True)
                 status = 1
