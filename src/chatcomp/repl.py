@@ -171,9 +171,18 @@ class Chat:
                 logger.error("Unexpected tool request or tool round limit reached")
                 return 1
             self.add("assistant", reply.content, tool_calls=reply.calls)
-            for call in reply.calls:
-                self.ui.note(f"  {self.ui.label('tool')} · {call['function']['name']}", "38;5;215")
-                result = await self.tools.call(call, self.confirm)
+            for index, call in enumerate(reply.calls):
+                try:
+                    self.ui.note(f"  {self.ui.label('tool')} · {call['function']['name']}", "38;5;215")
+                    result = await self.tools.call(call, self.confirm)
+                except (asyncio.CancelledError, KeyboardInterrupt):
+                    # A remote operation may have completed. Close each outstanding
+                    # ID without replaying an operation that could have side effects.
+                    self.add("tool", "Interrupted. Outcome unknown.", tool_call_id=call["id"])
+                    for queued in reply.calls[index + 1 :]:
+                        self.add("tool", "Not run. Tool round cancelled.", tool_call_id=queued["id"])
+                    self.session.snapshot(self.manager.history)
+                    raise
                 self.add("tool", result, tool_call_id=call["id"])
             self.session.snapshot(self.manager.history)
         return 1
@@ -244,7 +253,10 @@ class Chat:
             except asyncio.CancelledError:
                 if asyncio.current_task().cancelling() > 1:
                     raise
-                self.ui.note("\nCancelled. /retry to send again or Ctrl-C to exit.", "33")
+                if (self.manager.get_last_message() or {}).get("role") == "tool":
+                    self.ui.note("\nCancelled. Check tool outcomes before continuing.", "33")
+                else:
+                    self.ui.note("\nCancelled. /retry to send again or Ctrl-C to exit.", "33")
             except (EOFError, KeyboardInterrupt):
                 self.ui.note("")
                 return 0
@@ -307,12 +319,19 @@ async def run(settings: Settings, args, prompt) -> int:
     if args.resume is not None:
         path = resume_path(root, args.resume)
         parent = path.parent.name
-    if args.save:
-        formats.codec(file_arg(args.save))
-        if args.echo_file and file_arg(args.echo_file).resolve() == file_arg(args.save).resolve():
-            raise ValueError("Use different paths for --save and --echo-file")
+    save = file_arg(args.save) if args.save else None
+    if save:
+        formats.codec(save)
     if args.echo_file:
-        args.echo_file = str(file_arg(args.echo_file))
+        echo = file_arg(args.echo_file)
+        # Initial context is echoed too. Reject aliases before opening a session.
+        for other in (path, save):
+            if other and (
+                echo.resolve() == other.resolve()
+                or (echo.exists() and other.exists() and echo.samefile(other))
+            ):
+                raise ValueError("Use a separate --echo-file from the input history and --save file")
+        args.echo_file = str(echo)
     if args.chat and not settings.api_key:
         settings.api_key = getpass.getpass(f"{settings.api_key_env} (hidden) ")
         if not settings.api_key:
@@ -351,9 +370,9 @@ async def run(settings: Settings, args, prompt) -> int:
         status = 1
     finally:
         session.finish(manager.history)
-        if args.save:
+        if save:
             try:
-                formats.save(file_arg(args.save), manager.history)
+                formats.save(save, manager.history)
             except OSError:
                 logger.error("Cannot save transcript", exc_info=True)
                 status = 1

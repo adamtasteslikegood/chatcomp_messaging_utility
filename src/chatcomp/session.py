@@ -1,5 +1,6 @@
 """Session journal, snapshots, and optional transcript echo."""
 
+import json
 import os
 import secrets
 from datetime import UTC, datetime
@@ -15,19 +16,37 @@ def now():
     return datetime.now(UTC).isoformat()
 
 
+def _journal_size(directory: Path) -> int:
+    try:
+        return (directory / "history.jsonl").stat().st_size
+    except OSError:
+        return 0
+
+
 def resume_path(root: Path, name: str) -> Path:
     if name:
         path = Path(name).expanduser()
         if not path.exists():
             path = root / name
     else:
-        candidates = [p for p in root.glob("*_*") if (p / "messages.json").is_file()]
+        candidates = [p for p in root.glob("*_*") if (p / "messages.json").is_file() or _journal_size(p)]
         if not candidates:
             raise ValueError("No previous session found")
         path = max(candidates, key=lambda p: (p.name[:16], p.stat().st_mtime_ns))
     if path.is_dir():
-        journal = path / "history.jsonl"
-        return journal if journal.exists() and journal.stat().st_size else path / "messages.json"
+        snapshot = path / "messages.json"
+        size = _journal_size(path)
+        if not size:
+            return snapshot
+        meta = path / "meta.json"
+        if snapshot.is_file() and meta.is_file():
+            try:
+                state = json.loads(meta.read_text(encoding="utf-8"))
+                if isinstance(state, dict) and state.get("stale_journal_bytes") == size:
+                    return snapshot
+            except (OSError, ValueError):
+                logger.warning("Cannot read session metadata. Replaying the journal.")
+        return path / "history.jsonl"
     return path
 
 
@@ -76,7 +95,7 @@ class Session:
             "turns": [],
         }
         self._index = 0
-        self._dirty = False
+        self._pending = []
         self.save_meta()
 
     def append(self, message: Message, *, partial=False):
@@ -105,9 +124,13 @@ class Session:
         self.snapshot(messages)
 
     def snapshot(self, messages):
-        if self._dirty:
+        if self._pending:
             self._journal({"ts": now(), "replace_history": messages})
-        self._write("messages.json", messages)
+        if self._write("messages.json", messages) and self._pending:
+            # Prefer the snapshot only until the journal catches up. A later append
+            # can survive a crash before either the next snapshot or metadata write.
+            self.meta["stale_journal_bytes"] = _journal_size(self.directory)
+            self.save_meta()
 
     def save_meta(self):
         self.meta["config"] = self.settings.public()
@@ -122,21 +145,28 @@ class Session:
         self.meta["ended_at"] = now()
         self.save_meta()
 
-    def _write(self, name, data):
+    def _write(self, name, data) -> bool:
         if self.directory:
             try:
                 formats.atomic_write(self.directory / name, formats.encode_json(self.settings.sanitize(data)))
+                return True
             except OSError:
                 logger.warning("Cannot write %s", name, exc_info=True)
+        return False
 
     def _journal(self, event):
-        if self.directory:
-            try:
-                append_file(
-                    self.directory / "history.jsonl", formats.encode_lines([self.settings.sanitize(event)])
-                )
-                if "replace_history" in event:
-                    self._dirty = False
-            except OSError:
-                self._dirty = True
-                logger.warning("Cannot append session history", exc_info=True)
+        if not self.directory:
+            return
+        # Retry missing events before later deltas. A full replacement supersedes
+        # pending deltas and bounds the backlog during prolonged write failures.
+        separator = "\n" if self._pending else ""  # isolate a torn last line
+        if "replace_history" in event:
+            self._pending.clear()
+        self._pending.append(self.settings.sanitize(event))
+        try:
+            append_file(self.directory / "history.jsonl", separator + formats.encode_lines(self._pending))
+        except OSError:
+            logger.warning("Cannot append session history", exc_info=True)
+        else:
+            self._pending.clear()
+            self.meta.pop("stale_journal_bytes", None)
