@@ -25,7 +25,7 @@ coverage run -m pytest
 coverage report
 ```
 
-Run `ruff format path/to/file.py` to format a changed file. For a quick feedback loop, use `python -m pytest tests/test_transport.py -q`. Tests use temporary directories, loopback HTTP and a local MCP subprocess. They require no provider key, paid requests or running server. If the two MCP cases skip, check that the `mcp` extra is installed in the active environment.
+Run `ruff format path/to/file.py` to format a changed file. For a quick feedback loop, use `python -m pytest tests/test_transport.py -q`. Tests use temporary directories, loopback HTTP and a local MCP subprocess. They require no provider key, paid requests or running server. If MCP cases skip, check that the `mcp` extra is installed in the active environment. The transcript preparation tests use Ruff from the `dev` extra.
 
 [CI](.github/workflows/ci.yml) runs Ruff once, tests on Python 3.12–3.15 and a separate install of the core wheel outside the source tree. The combined coverage floor is 80% across `history`, `manager`, `formats`, `config` and `session`, configured in [pyproject.toml](pyproject.toml).
 

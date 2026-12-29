@@ -100,17 +100,33 @@ history.add_message("assistant", "Please paste it here.")
 MessageHistoryManager(history).save_history_to_file("notes.md")
 ```
 
+## Extract code from a conversation
+
+Use `chatcomp transcript` without a provider key. List sizes first, select an index or
+language, then pass one JSON object per block to `jq` or another program.
+
+```sh
+chatcomp transcript markdown messages.json -o readable.md
+chatcomp transcript blocks conversation.md --role assistant -f list
+chatcomp transcript blocks conversation.md --role assistant --lang python -f first -o candidate.py
+chatcomp transcript blocks conversation.md --role assistant --index 1 | jq '{lang, chars: (.code | length)}'
+```
+
+The [transcript tools guide](docs/transcript-tools.md) covers standalone answers, joining
+code blocks, Python formatting and linting, opt-in model review and the local stdio server.
+
 ## MCP function calling
 
 Install with `python -m pip install ".[mcp]"` and choose one trusted server. A stdio command launches a local process. Streamable HTTP connects to a URL. Server tool definitions go to the model and tool results become conversation context.
 
 ```sh
 chatcomp --mcp-stdio 'python tools.py'
+chatcomp --mcp-stdio 'chatcomp transcript serve conversation.md --role assistant'
 chatcomp --mcp-http http://127.0.0.1:8000/mcp
 chatcomp --mcp-http http://127.0.0.1:8000/mcp --allow-tool lookup -p 'Look up item 42'
 ```
 
-Interactive calls show the function and arguments and default to declining. Repeat `--allow-tool NAME` to preapprove exact names. Scripts expose only explicitly allowed functions. Tool-enabled requests use non-streaming responses for complete arguments, with a limit of eight tool rounds per user turn. This is an MCP client. Hosting an MCP server remains on the [roadmap](ROADMAP.md).
+Interactive calls show the function and arguments and default to declining. Repeat `--allow-tool NAME` to preapprove exact names. Scripts expose only explicitly allowed functions. Tool-enabled requests use non-streaming responses for complete arguments, with a limit of eight tool rounds per user turn. The built-in [stdio server](docs/transcript-tools.md#local-stdio-server) reads one file at launch and offers read-only tools by default.
 
 If you interrupt a tool call, chatcomp keeps completed results and marks the active call's outcome as unknown. Queued calls are marked as not run. Check the remote operation before asking the model to try it again.
 

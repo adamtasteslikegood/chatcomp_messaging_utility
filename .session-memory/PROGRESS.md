@@ -1,5 +1,24 @@
 # Progress
 
+## 2026-12-28 — Local transcript tools
+
+- Started `feat/transcript-tools` from merged `main` (`6e7cede`). The goal is to turn
+  saved histories into Markdown, selected code or JSONL for scripts and a local stdio
+  client. Decode ChatComp framing first so message envelopes never become code.
+- Keep source selection with the operator, keep file output opt-in, and separate
+  deterministic preprocessing from any provider call. Use invented fixtures.
+- Verified the CLI and stdio server against the SDK. The server reads one snapshot,
+  pages code and Markdown, and exposes new-file writes only with an output directory.
+  An index selects one block because same-language examples need not form one program.
+- Added a Python preparation step using isolated Ruff. Optional review sends only
+  a clean candidate and its spec. Duplicate JSON keys, invalid reviews, provider
+  failures and major or critical issues hold the candidate.
+- Verified 99 tests on Python 3.12–3.15, 91% configured coverage and 94% across
+  the four new modules. The six guide examples passed, using a local fixture for
+  provider steps. No live model calls, execution of extracted code or Git push.
+- Shared a [jq example](https://github.com/adamtasteslikegood/chatcomp_messaging_utility/discussions/4#discussioncomment-20855833)
+  tested on merged main using an invented conversation.
+
 ## 2026-12-28 — Stack integration
 
 - Verified that #6 already contains the CLI from #3 and the handoff from #5.

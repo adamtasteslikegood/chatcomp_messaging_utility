@@ -49,6 +49,14 @@ def provider(tmp_path, monkeypatch):
                 self.wfile.write(b"data: [DONE]\n\n")
             else:
                 message = {"role": "assistant", "content": "hello"}
+                if body["model"] == "review-ok":
+                    message["content"] = '{"status":"approved","issues":[]}'
+                if body["model"] == "review-conflict":
+                    message["content"] = (
+                        '{"status":"approved","issues":[{"severity":"major","description":"Wrong result"}]}'
+                    )
+                if body["model"] == "review-duplicate":
+                    message["content"] = '{"status":"reject","status":"approved","issues":[]}'
                 if body.get("tools") and body["messages"][-1]["role"] != "tool":
                     message["content"] = None
                     message["tool_calls"] = [
@@ -58,6 +66,11 @@ def provider(tmp_path, monkeypatch):
                             "function": {"name": "double", "arguments": '{"x":4}'},
                         }
                     ]
+                    if body["model"] == "read-block":
+                        message["tool_calls"][0]["function"] = {
+                            "name": "extract_code",
+                            "arguments": '{"index":1}',
+                        }
                 data = {
                     **base,
                     "choices": [{"message": message, "index": 0, "finish_reason": "stop"}],
@@ -217,3 +230,52 @@ def test_endpoint(provider, monkeypatch):
     reply = asyncio.run(run())
     assert reply.text == "hello" and reply.metrics.endpoint == url
     assert provider[0]["_path"] == "/v1/search"
+
+
+@pytest.mark.parametrize(
+    ("model", "expected"),
+    [
+        ("review-ok", "approved"),
+        ("review-conflict", "hold"),
+        ("review-duplicate", "hold"),
+        ("local", "hold"),
+        ("reject", "hold"),
+    ],
+)
+def test_only_explicit_review_can_approve_one_prepared_candidate(
+    provider, monkeypatch, capsys, model, expected
+):
+    Path("approved.md").write_text("Set x to one.")
+    raw = json.dumps({"lang": "python", "code": "x=1", "history": "omit me"})
+    monkeypatch.setattr(sys, "stdin", io.StringIO(raw))
+    result = main(["transcript", "prepare", "--review", "approved.md", "-m", model])
+    assert result == (0 if expected == "approved" else 1)
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["status"] == expected
+    assert payload["code"] == "x = 1\n"
+    assert len(provider) == 1
+    request = provider[0]
+    assert request["_path"] == "/v1/chat/completions" and not request["stream"]
+    assert len(request["messages"]) == 2 and not request.get("tools")
+    user = json.loads(request["messages"][1]["content"])
+    assert user["spec"] == "Set x to one." and user["code"] == payload["code"]
+    assert "omit me" not in json.dumps(request)
+    if model == "review-conflict":
+        assert payload["review"]["issues"][0]["severity"] == "major"
+
+
+def test_chatcomp_can_use_its_own_transcript_server_without_resending_history(provider, capfd):
+    pytest.importorskip("mcp")
+    path = Path("two answers.md")
+    path.write_text("```python\nx = 2\n```\n```sh\nhidden-block\n```")
+    command = shlex.join([sys.executable, "-m", "chatcomp", "transcript", "serve", str(path)])
+    assert (
+        main(["--mcp-stdio", command, "--allow-tool", "extract_code", "-m", "read-block", "-p", "inspect"])
+        == 0
+    )
+    assert capfd.readouterr().out == "hello\n"
+    assert len(provider) == 2
+    assert [t["function"]["name"] for t in provider[0]["tools"]] == ["extract_code"]
+    tool = provider[1]["messages"][-1]
+    assert tool["role"] == "tool" and json.loads(tool["content"])["structuredContent"]["code"] == "x = 2"
+    assert "hidden-block" not in json.dumps(provider)

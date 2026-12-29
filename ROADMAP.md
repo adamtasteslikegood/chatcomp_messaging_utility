@@ -40,7 +40,8 @@ Implemented, including the command and codec extension points. This pass also in
 
 ### M5: Server and protocol modes
 - FastAPI backend mode (`chatcomp serve`). An OpenAI-compatible proxy that records sessions, with session browsing.
-- The MCP client landed early in M2 with stdio and Streamable HTTP. An MCP server exposing session operations remains planned.
+- The MCP client supports stdio and Streamable HTTP. The [local transcript server](docs/transcript-tools.md)
+  exposes one chosen snapshot over stdio. Live session operations remain planned.
 - Explore a full-screen TUI only if the readline interface needs richer navigation. Keep scripted CLI operation independent.
 
 ### M6: The app is the IDE, Part I · SPEC-03 FR-1..FR-12
