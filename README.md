@@ -79,9 +79,13 @@ Tab completes commands and paths on systems with readline. Type `//` for a liter
 
 ## Files and message formats
 
+Choose a distinct `--echo-file` when using `--load`, `--resume` or `--save`. Chatcomp rejects a shared file before sending a request. Markdown exports can use LF or CRLF framing. The loader preserves the line endings inside each message.
+
 `/save` and `--save` atomically replace a UTF-8 file. Use `.json` for an array, `.jsonl` for one message per line, or `.md` and `.markdown` for role headings and length-adjusted fences. Embedded headings, code fences, Unicode and trailing newlines survive a round trip. Structured messages use JSON inside a fence to preserve tool IDs and parts. Ordinary Markdown loads as a single user message. A loaded system message is kept unless you supply `-s` or `-S`.
 
 Each conversation has a private folder in `.chatcomp/sessions` with an append-only `history.jsonl`, atomic `messages.json`, `meta.json`, `session.log` and `errors.log`. Use `-D` to select another root. Readline history is stored in `.input_history` there. **Transcripts, exports and input history contain your text in plaintext.** Undo and clear append replacement records and retain earlier text in the journal. `-r` starts a new session from the latest journal, or pass a session ID or path. A cancelled stream’s partial text stays in the journal and is excluded from replay.
+
+If an append fails but the snapshot succeeds, resume by session ID or directory to use the latest saved state. Passing a file path directly loads that file alone.
 
 Timing includes time to first token and stream duration when streaming. Counts use provider usage when available, otherwise a labeled estimate of one token per four characters. `--no-metrics` hides reporting and keeps per-request metrics in session metadata.
 
