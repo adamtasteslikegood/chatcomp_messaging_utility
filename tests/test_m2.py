@@ -222,17 +222,60 @@ def test_journal_replay_and_redaction(tmp_path):
     assert main(["-p", "one"]) == 2
 
 
+def test_latest_session_can_recover_from_a_journal_without_a_snapshot():
+    root = Path("sessions")
+    older = root / "20261201T010000Z_abc123"
+    newer = root / "20261201T020000Z_abc123"
+    formats.save(older / "messages.json", [])
+    formats.save(newer / "history.jsonl", [{"role": "user", "content": "recover me"}])
+    formats.save(root / "20261201T030000Z_abc123/history.jsonl", [])
+    assert formats.load(resume_path(root, "")) == [{"role": "user", "content": "recover me"}]
+
+
+def fail_write(*args):
+    raise OSError("simulated write failure")
+
+
+def test_failed_journal_cannot_restore_cleared_messages(monkeypatch):
+    root = Path("sessions")
+    session = Session(Settings(session_dir=str(root)))
+    system = {"role": "system", "content": "rules"}
+    previous = {"role": "user", "content": "cleared"}
+    session.append(system)
+    session.append(previous)
+    session.snapshot([system, previous])
+
+    monkeypatch.setattr("chatcomp.session.append_file", fail_write)
+    session.replace([system])
+    assert formats.load(resume_path(root, session.id)) == [system]
+    session.finish([system])
+    assert formats.load(resume_path(root, "")) == [system]
+
+
+def test_first_append_after_recovery_survives_before_next_snapshot(monkeypatch):
+    root = Path("sessions")
+    session = Session(Settings(session_dir=str(root)))
+    previous = {"role": "user", "content": "removed"}
+    session.append(previous)
+    session.snapshot([previous])
+    with monkeypatch.context() as patch:
+        patch.setattr("chatcomp.session.append_file", fail_write)
+        session.replace([])
+
+    # A crash after the next user message must not lose that message or undo the edit.
+    new = {"role": "user", "content": "new request"}
+    session.append(new)
+    assert formats.load(resume_path(root, "")) == [new]
+    assert formats.load(session.directory / "history.jsonl") == [new]
+
+
 def test_session_disk_failures(monkeypatch):
     Path("occupied").touch()
     assert Session(Settings(session_dir="occupied")).directory is None
     s = Session(Settings())
     with monkeypatch.context() as patch:
-
-        def full(*args):
-            raise OSError("full")
-
-        patch.setattr("chatcomp.session.append_file", full)
-        patch.setattr(formats, "atomic_write", full)
+        patch.setattr("chatcomp.session.append_file", fail_write)
+        patch.setattr(formats, "atomic_write", fail_write)
         s.append({"role": "user", "content": "x"})
         s.snapshot([])
     s.snapshot([])
