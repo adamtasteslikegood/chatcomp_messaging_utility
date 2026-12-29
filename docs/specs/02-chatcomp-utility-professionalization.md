@@ -157,7 +157,7 @@ FastAPI mode) are sequenced in `ROADMAP.md`. Only their seams are specified here
 - NFR-1 (Reliability): A crash or SIGKILL at any point MUST lose at most the in-flight assistant response. Every completed message MUST already be on disk in `history.jsonl`.
 - NFR-2 (Fail-open): Errors in logging, echo, metrics, or persistence MUST NOT end the chat loop. They MUST be recorded in `errors.log` and surfaced as a single stderr line.
 - NFR-3 (Startup): `chatcomp --help` MUST complete in under 300 ms on the author's machine, which means no eager import of `openai`, FastAPI, or `tiktoken`.
-- NFR-4 (Security): API keys MUST NOT appear in logs, `meta.json`, echo output, or `--show-config` output; they are redacted as `sk-…abcd`. Session directories MUST be created with mode `0700` and files with `0600`.
+- NFR-4 (Security): API keys MUST NOT appear in logs, `meta.json`, echo output, or `--show-config` output. Use the fixed marker `[redacted]` without any key suffix. Session directories MUST be created with mode `0700` and files with `0600`.
 - NFR-5 (Quality): `ruff check` and `ruff format --check` MUST pass. `pytest` coverage of `history`, `manager`, `formats`, `config`, and `session` MUST be at least 80%. CI MUST run on every push.
 - NFR-6 (Compatibility): The code MUST support Python 3.12+ (the venv is currently 3.15). Runtime dependencies MUST be pinned in `pyproject.toml`, and `requirements.txt` MUST be regenerated from it, deduplicated.
 - NFR-7 (Usability): Every flag MUST appear in `--help`, and every slash command in `/help`, each with a one-line description and at least one example in the epilog.

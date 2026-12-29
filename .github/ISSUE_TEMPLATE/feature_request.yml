@@ -1,0 +1,18 @@
+name: Feature request
+description: Describe a workflow that chatcomp could support.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: use-case
+    attributes:
+      label: What are you trying to do?
+      description: Describe the task, current limitation and any workaround.
+    validations:
+      required: true
+  - type: textarea
+    id: example
+    attributes:
+      label: How should it work?
+      description: Show a CLI command or Python example and the expected result. Use fictional data and no credentials.
+    validations:
+      required: true

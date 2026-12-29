@@ -43,74 +43,78 @@ File references are to commit `ca9c8a1`. `loop.py` = `openai-ccc-messaging-loop.
 ## M1: Restructure
 
 - [x] `pyproject.toml` with src layout `src/chatcomp/`, console script `chatcomp`, `__main__.py`, and an optional extra `[server]`. (FR-1, FR-4)
-- [ ] Split into modules (FR-2):
+- [x] Split into modules (FR-2):
   - [x] `history.py`: `MessageHistory` (pure data, no I/O, no logging)
   - [x] `manager.py`: `MessageHistoryManager`. *Persistence via `formats` lands with `formats.py` in M2.*
   - [x] `client.py`: `create_chat_completion`, plus the streaming and non-streaming handlers from `loop.py:34-294`
-  - [ ] `metrics.py`: `TurnMetrics`, timers, and token counting. *Moved to M2 (no code to move yet).*
+  - [x] `metrics.py`: `TurnMetrics`, timers, and token counting.
   - [x] `logging_setup.py`: shared `chatcomp` logger and `setup_logging()`. *One-line formatter and per-session handlers are M2.*
   - [x] `errors.py`: `fail_open` and `fail_open_wrapper`
-  - [ ] `session.py`: session directory and files. *M2.*
-  - [~] `config.py`: reads the existing env names at call time. *The flag > env > prompt > default resolver is M2.*
-  - [ ] `formats.py`: json/jsonl/md codecs and the codec registry. *M2.*
-  - [~] `cli.py`: `--version` only. *Full argparse is M2.*
-  - [~] `repl.py`: the loop, behaviour unchanged. *Slash commands and the command registry are M2.*
+  - [x] `session.py`: session directory and files. *M2.*
+  - [x] `config.py`: flag, env, dotenv, prompt and default resolution.
+  - [x] `formats.py`: json/jsonl/md codecs and the codec registry. *M2.*
+  - [x] `cli.py`: grouped argparse help and command-line options.
+  - [x] `repl.py`: interactive loop, slash commands and registry.
 - [x] Order class members by convention: constants → `__init__` → properties → public (mutate/query/persist) → dunders → private. (FR-5)
 - [x] Rename `_name_` helpers to public API or `_private`. (FR-6)
 - [x] `MessageHistoryManager` is currently both a subclass of and a wrapper around `MessageHistory`. Pick composition only and drop the inheritance.
-- [x] Tests: `tests/` with pytest. Set up ruff (incl. `S307`), and a GitHub Actions CI on push. *NFR-5's 80% coverage target names M2 modules, so it is not claimed yet.*
+- [x] Tests: `tests/` with pytest. Set up ruff (incl. `S307`), and a GitHub Actions CI on push.
 - [x] Keep `openai-ccc-messaging-loop.py` as a thin shim that calls `chatcomp.cli:main`, with a deprecation note, for one release.
 
 ## M2: Professional CLI core
 
 ### Logging / output / errors
-- [ ] One-line formatter. Tracebacks are collapsed in `session.log` and kept in full in `errors.log`. (FR-9, FR-11)
-- [ ] Stop logging message bodies (`mh.py:336`, `:342`). Log metadata only. (FR-10)
-- [ ] `--echo` / `--echo-file`: echo messages separately from logs. (FR-12)
-- [ ] All diagnostics go to stderr. stdout is only for assistant output. (FR-13)
-- [ ] `-L/--log-level`, `-v/-q`. (FR-14)
+- [x] One-line formatter. Tracebacks are collapsed in `session.log` and kept in full in `errors.log`. (FR-9, FR-11)
+- [x] Stop logging message bodies (`mh.py:336`, `:342`). Log metadata only. (FR-10)
+- [x] `--echo` / `--echo-file`: echo messages separately from logs. (FR-12)
+- [x] All diagnostics go to stderr. stdout is only for assistant output. (FR-13)
+- [x] `-L/--log-level`, `-v/-q`. (FR-14)
 
 ### Sessions
-- [ ] Session directory `YYYYMMDDTHHMMSSZ_<6hex>` under `<project root>/.chatcomp/sessions` (never in home), with modes 0700/0600. (FR-15, NFR-4)
-- [ ] Files: `history.jsonl` (append and flush per message), `messages.json` (atomic per turn), `meta.json`, `session.log`, `errors.log`. (FR-16, FR-17)
-- [ ] Replace the exit-time filename prompt (`loop.py:298-325`) with `--save`/`/save`. (FR-18)
-- [ ] `--resume [id|path]` with `parent_session`. (FR-19)
-- [ ] `--load`/`/load` for .json/.jsonl/.md. (FR-20)
+- [x] Session directory `YYYYMMDDTHHMMSSZ_<6hex>` under `<project root>/.chatcomp/sessions` (never in home), with modes 0700/0600. (FR-15, NFR-4)
+- [x] Files: `history.jsonl` (append and flush per message), `messages.json` (atomic per turn), `meta.json`, `session.log`, `errors.log`. (FR-16, FR-17)
+- [x] Replace the exit-time filename prompt (`loop.py:298-325`) with `--save`/`/save`. (FR-18)
+- [x] `--resume [id|path]` with `parent_session`. (FR-19)
+- [x] `--load`/`/load` for .json/.jsonl/.md. (FR-20)
 
 ### Config / system prompt
-- [ ] Precedence resolver: flag > env > .env (no override) > TTY prompt > default, recording the source per key. (FR-21)
-- [ ] Remove the hardcoded system prompt (`loop.py:343-349`, `mh.py:180`). Sources: `-s`, `-S`, `CHATCOMP_SYSTEM_PROMPT[_FILE]`, TTY prompt, then fallback `"You are a helpful assistant."`. (FR-22)
-- [ ] Remove the hardcoded opening user message (`loop.py:352-357`). (FR-23)
-- [ ] `--base-url`, `--model`, `--api-key-env`. Legacy env vars still work, with a deprecation warning. (FR-24)
-- [ ] `--show-config` and redacted config in `meta.json`. (FR-25, NFR-4)
+- [x] Precedence resolver: flag > env > .env (no override) > TTY prompt > default, recording the source per key. (FR-21)
+- [x] Remove the hardcoded system prompt (`loop.py:343-349`, `mh.py:180`). Sources: `-s`, `-S`, `CHATCOMP_SYSTEM_PROMPT[_FILE]`, TTY prompt, then fallback `"You are a helpful assistant."`. (FR-22)
+- [x] Remove the hardcoded opening user message (`loop.py:352-357`). (FR-23)
+- [x] `--base-url`, `--model`, `--api-key-env`. Legacy env vars still work, with a deprecation warning. (FR-24)
+- [x] `--show-config` and redacted config in `meta.json`. (FR-25, NFR-4)
 
 ### CLI
-- [ ] argparse with groups, help, epilog examples, `--version`, and the alias table from FR-26. (FR-26, NFR-7)
-- [ ] Scriptable mode: `-p` / stdin → stdout, `--format text|json`, exit codes 0/1/2. (FR-27)
-- [ ] Slash commands mirroring flags. Command registry. readline completion and persistent input history. (FR-28, FR-35)
+- [x] argparse with groups, help, epilog examples, `--version`, and the alias table from FR-26. (FR-26, NFR-7)
+- [x] Scriptable mode: `-p` / stdin → stdout, `--format text|json`, exit codes 0/1/2. (FR-27)
+- [x] Slash commands mirroring flags. Command registry. readline completion and persistent input history. (FR-28, FR-35)
 
 ### Formats
-- [ ] Markdown codec whose save→load round-trip is exact, including content with `## ` and fences. (FR-29)
-- [ ] `register_format()` codec registry. (FR-30)
+- [x] Markdown codec whose save→load round-trip is exact, including content with `## ` and fences. (FR-29)
+- [x] `register_format()` codec registry. (FR-30)
 
 ### Metrics
-- [ ] Streaming: TTFT (exists, `loop.py:133`), plus stream duration (first→last token) and total ms. (FR-31)
-- [ ] Non-streaming: total time-to-response (exists, `loop.py:185`), recorded in `meta.json`. (FR-32)
-- [ ] Token counts: provider `usage` when present (try `stream_options.include_usage`), otherwise estimated, and labelled. (FR-33)
-- [ ] Per-turn metrics to `meta.json.turns[]` and stderr, with `--no-metrics`. (FR-34)
+- [x] Streaming: TTFT (exists, `loop.py:133`), plus stream duration (first→last token) and total ms. (FR-31)
+- [x] Non-streaming: total time-to-response (exists, `loop.py:185`), recorded in `meta.json`. (FR-32)
+- [x] Token counts: provider `usage` when present (try `stream_options.include_usage`), otherwise estimated, and labelled. (FR-33)
+- [x] Per-turn metrics to `meta.json.turns[]` and stderr, with `--no-metrics`. (FR-34)
 
 ## Up next (see ROADMAP M3+)
 - [ ] `/ipython` launcher (IPython.embed with history/manager/session/client in the namespace)
 - [ ] `@` mentions (port the design in `add_file_reference_output.json`)
 - [ ] Cloudflare AI Search: `/chat/completions` + `/search` adapter
 - [ ] Shell completions, abbreviations, user command plugins
-- [ ] HTML codec · function calling/tools · FastAPI serve · MCP client/server
+- [x] MCP client over stdio and Streamable HTTP, including function calling and approval
+- [x] Terminal colors, Powerline and Nerd Font themes, multiline and file commands
+- [ ] HTML codec · FastAPI serve · MCP server
 - [ ] SPEC-03 `/change` → worktree (M6), then the PR and relaunch loop (M7)
 
 ## Decisions needed (from spec Open Questions)
 - [~] Package/import name `chatcomp`? (SPEC-02 OQ1) *Assumed `chatcomp` for M1 (the spec's proposal). Renaming later is cheap.*
 - [x] Session root: project-local `.chatcomp/sessions`. Decided 2026-12-24. (SPEC-02 OQ2)
-- [ ] Token estimation: `tiktoken` extra or `chars/4`? (SPEC-02 OQ3)
-- [ ] `/undo` and append-only `history.jsonl`: tombstones? (SPEC-02 OQ4)
-- [ ] Timestamp the folder only, or every file in it too? (SPEC-02 OQ5)
-- [ ] Project root: always this checkout, or nearest `.git`/`pyproject.toml` above the working directory? Also decides where `.env` is read from. (SPEC-02 OQ6)
+### M2 implementation choices
+
+- [x] Use a labeled characters/4 estimate when provider usage is missing.
+- [x] Preserve append-only journals with replacement records for edits and undo.
+- [x] Timestamp the session directory and keep filenames stable.
+- [x] Use the nearest project marker above the working directory for the session root and dotenv.

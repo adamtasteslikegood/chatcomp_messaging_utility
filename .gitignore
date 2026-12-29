@@ -1,6 +1,5 @@
 .env*
-.env
-.envrc
+.venv/
 scratch.py
 .zed/settings.json
 *.DS_Store
@@ -19,5 +18,6 @@ build/
 dist/
 .pytest_cache/
 .ruff_cache/
+
+.coverage*
 logs/
-.coverage
