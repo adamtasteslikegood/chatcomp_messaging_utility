@@ -68,11 +68,12 @@ def encode_markdown(messages):
     return "".join(blocks) or "<!-- chatcomp empty -->\n"
 
 
-_HEADER = re.compile(r"## ([^\n]+)\n\n(`{3,})(markdown|chatcomp-json)\n")
+# Match the block's line ending without normalizing newlines inside message bodies.
+_HEADER = re.compile(r"## ([^\r\n]+)(\r?\n)\2(`{3,})(markdown|chatcomp-json)\2")
 
 
 def decode_markdown(text):
-    if text == "<!-- chatcomp empty -->\n":
+    if text in ("<!-- chatcomp empty -->\n", "<!-- chatcomp empty -->\r\n"):
         return []
     if not _HEADER.match(text):
         logger.warning("Reading plain Markdown as one user message")
@@ -83,8 +84,8 @@ def decode_markdown(text):
         match = _HEADER.match(text, pos)
         if not match:
             raise ValueError("Expected a chatcomp role heading")
-        role, fence, info = match.groups()
-        end = text.find("\n" + fence, match.end())
+        role, newline, fence, info = match.groups()
+        end = text.find(newline + fence, match.end())
         if end < 0:
             raise ValueError("Missing closing Markdown fence")
         body = text[match.end() : end]
@@ -92,9 +93,9 @@ def decode_markdown(text):
         if not isinstance(fields, dict):
             raise ValueError("Invalid message fields")
         messages.append({**fields, "role": role})
-        pos = end + 1 + len(fence)
-        while text[pos : pos + 1] == "\n":
-            pos += 1
+        pos = end + len(newline) + len(fence)
+        while text.startswith(newline, pos):
+            pos += len(newline)
     return messages
 
 

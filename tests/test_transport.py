@@ -92,6 +92,32 @@ def test_completion_path_is_appended_once(provider, monkeypatch, legacy):
     assert [call["_path"] for call in provider] == ["/v1/chat/completions"]
 
 
+@pytest.mark.parametrize("source", ["--load", "--resume"])
+@pytest.mark.parametrize("alias", ["same", "hardlink"])
+def test_echo_cannot_append_to_input_history(provider, source, alias):
+    history = Path("history.json")
+    original = b'[{"role": "user", "content": "keep me"}]'
+    history.write_bytes(original)
+    echo = history.absolute()
+    if alias == "hardlink":
+        echo = Path("echo.md")
+        echo.hardlink_to(history)
+    assert main([source, str(history), "-E", str(echo), "-p", "next"]) == 2
+    assert history.read_bytes() == original
+    assert provider == []
+
+
+def test_echo_cannot_append_to_resolved_session_journal(provider):
+    directory = Path("sessions/20261201T000000Z_abc123")
+    directory.mkdir(parents=True)
+    journal = directory / "history.jsonl"
+    original = b'{"role":"user","content":"keep me"}\n'
+    journal.write_bytes(original)
+    assert main(["-D", "sessions", "-r", directory.name, "-E", str(journal), "-p", "next"]) == 2
+    assert journal.read_bytes() == original
+    assert provider == []
+
+
 def test_stream_and_resume(provider, capsys):
     assert main(["-f", "json", "-o", "first.md", "-E", "echo.md", "-vv"]) == 0
     captured = capsys.readouterr()

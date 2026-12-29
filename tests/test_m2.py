@@ -2,14 +2,18 @@ import asyncio
 import json
 import os
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
 from chatcomp import MessageHistory, MessageHistoryManager, formats
 from chatcomp.cli import main
+from chatcomp.client import Reply
 from chatcomp.config import Settings, load_settings
 from chatcomp.logging_setup import close_logging, logger
-from chatcomp.repl import completion
+from chatcomp.metrics import TurnMetrics
+from chatcomp.repl import Chat, completion
 from chatcomp.session import Session, resume_path
 from chatcomp.terminal import Terminal
 from chatcomp.tools import ToolSet
@@ -70,6 +74,21 @@ def test_exact_transcripts(suffix):
     assert path.stat().st_mode & 0o777 == 0o600
     assert formats.load(path) == m.history
     assert formats.decode_markdown(formats.encode_markdown([])) == []
+
+
+def test_markdown_crlf_framing_preserves_roles_and_body_bytes():
+    messages = [
+        {"role": "system", "content": "sample"},
+        {"role": "user", "content": [{"type": "text", "text": "line\nnext"}]},
+        {"role": "assistant", "content": "first\n## user\n```\n"},
+    ]
+    path = Path("windows.md")
+    path.write_bytes(formats.encode_markdown(messages).replace("\n", "\r\n").encode())
+    assert formats.load(path) == [
+        *messages[:2],
+        {"role": "assistant", "content": "first\r\n## user\r\n```\r\n"},
+    ]
+    assert formats.decode_markdown("<!-- chatcomp empty -->\r\n") == []
 
 
 def test_bad_files_and_registry():
@@ -207,17 +226,60 @@ def test_journal_replay_and_redaction(tmp_path):
     assert main(["-p", "one"]) == 2
 
 
+def test_latest_session_can_recover_from_a_journal_without_a_snapshot():
+    root = Path("sessions")
+    older = root / "20261201T010000Z_abc123"
+    newer = root / "20261201T020000Z_abc123"
+    formats.save(older / "messages.json", [])
+    formats.save(newer / "history.jsonl", [{"role": "user", "content": "recover me"}])
+    formats.save(root / "20261201T030000Z_abc123/history.jsonl", [])
+    assert formats.load(resume_path(root, "")) == [{"role": "user", "content": "recover me"}]
+
+
+def fail_write(*args):
+    raise OSError("simulated write failure")
+
+
+def test_failed_journal_cannot_restore_cleared_messages(monkeypatch):
+    root = Path("sessions")
+    session = Session(Settings(session_dir=str(root)))
+    system = {"role": "system", "content": "rules"}
+    previous = {"role": "user", "content": "cleared"}
+    session.append(system)
+    session.append(previous)
+    session.snapshot([system, previous])
+
+    monkeypatch.setattr("chatcomp.session.append_file", fail_write)
+    session.replace([system])
+    assert formats.load(resume_path(root, session.id)) == [system]
+    session.finish([system])
+    assert formats.load(resume_path(root, "")) == [system]
+
+
+def test_first_append_after_recovery_survives_before_next_snapshot(monkeypatch):
+    root = Path("sessions")
+    session = Session(Settings(session_dir=str(root)))
+    previous = {"role": "user", "content": "removed"}
+    session.append(previous)
+    session.snapshot([previous])
+    with monkeypatch.context() as patch:
+        patch.setattr("chatcomp.session.append_file", fail_write)
+        session.replace([])
+
+    # A crash after the next user message must not lose that message or undo the edit.
+    new = {"role": "user", "content": "new request"}
+    session.append(new)
+    assert formats.load(resume_path(root, "")) == [new]
+    assert formats.load(session.directory / "history.jsonl") == [new]
+
+
 def test_session_disk_failures(monkeypatch):
     Path("occupied").touch()
     assert Session(Settings(session_dir="occupied")).directory is None
     s = Session(Settings())
     with monkeypatch.context() as patch:
-
-        def full(*args):
-            raise OSError("full")
-
-        patch.setattr("chatcomp.session.append_file", full)
-        patch.setattr(formats, "atomic_write", full)
+        patch.setattr("chatcomp.session.append_file", fail_write)
+        patch.setattr(formats, "atomic_write", fail_write)
         s.append({"role": "user", "content": "x"})
         s.snapshot([])
     s.snapshot([])
@@ -241,6 +303,34 @@ def test_tool_denial():
     assert "declined" in call("lookup", "{}")
     assert "unavailable" in call("other", "{}")
     assert "JSON" in call("lookup", "[]")
+
+
+@pytest.mark.parametrize("interruption", [asyncio.CancelledError, KeyboardInterrupt])
+def test_interrupted_tool_round_keeps_results_and_closes_outstanding_calls(interruption, monkeypatch):
+    settings = Settings(session_dir="sessions")
+    session = Session(settings)
+    manager = MessageHistoryManager()
+    session.append(manager.history[0])
+    chat = Chat(settings, session, Terminal(settings), SimpleNamespace(chat=False), manager)
+    chat.add("user", "run three tools")
+    calls = [
+        {"id": name, "type": "function", "function": {"name": name, "arguments": "{}"}}
+        for name in ("done", "interrupted", "queued")
+    ]
+    reply = Reply(TurnMetrics("fixture", "local", False), calls=calls)
+    monkeypatch.setattr(chat, "_request", AsyncMock(return_value=reply))
+    invoke = AsyncMock(side_effect=["completed result", interruption()])
+    chat.tools = SimpleNamespace(call=invoke)
+    with pytest.raises(interruption):
+        asyncio.run(chat.send(None))
+    results = manager.get_messages_by_role("tool")
+    assert [m["tool_call_id"] for m in results] == ["done", "interrupted", "queued"]
+    assert results[0]["content"] == "completed result"
+    assert "unknown" in results[1]["content"].lower()
+    assert "not run" in results[2]["content"].lower()
+    assert invoke.await_count == 2
+    assert formats.load(session.directory / "messages.json") == manager.history
+    assert formats.load(resume_path(Path("sessions"), session.id)) == manager.history
 
 
 def test_interactive_session(fake_client, monkeypatch, capsys):
