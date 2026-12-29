@@ -21,3 +21,7 @@ dist/
 
 .coverage*
 logs/
+
+# Keep new local conversations private. Curated evaluation files are already tracked.
+/exports/*
+!/exports/README.md
