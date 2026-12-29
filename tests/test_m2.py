@@ -2,14 +2,18 @@ import asyncio
 import json
 import os
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
 from chatcomp import MessageHistory, MessageHistoryManager, formats
 from chatcomp.cli import main
+from chatcomp.client import Reply
 from chatcomp.config import Settings, load_settings
 from chatcomp.logging_setup import close_logging, logger
-from chatcomp.repl import completion
+from chatcomp.metrics import TurnMetrics
+from chatcomp.repl import Chat, completion
 from chatcomp.session import Session, resume_path
 from chatcomp.terminal import Terminal
 from chatcomp.tools import ToolSet
@@ -299,6 +303,34 @@ def test_tool_denial():
     assert "declined" in call("lookup", "{}")
     assert "unavailable" in call("other", "{}")
     assert "JSON" in call("lookup", "[]")
+
+
+@pytest.mark.parametrize("interruption", [asyncio.CancelledError, KeyboardInterrupt])
+def test_interrupted_tool_round_keeps_results_and_closes_outstanding_calls(interruption, monkeypatch):
+    settings = Settings(session_dir="sessions")
+    session = Session(settings)
+    manager = MessageHistoryManager()
+    session.append(manager.history[0])
+    chat = Chat(settings, session, Terminal(settings), SimpleNamespace(chat=False), manager)
+    chat.add("user", "run three tools")
+    calls = [
+        {"id": name, "type": "function", "function": {"name": name, "arguments": "{}"}}
+        for name in ("done", "interrupted", "queued")
+    ]
+    reply = Reply(TurnMetrics("fixture", "local", False), calls=calls)
+    monkeypatch.setattr(chat, "_request", AsyncMock(return_value=reply))
+    invoke = AsyncMock(side_effect=["completed result", interruption()])
+    chat.tools = SimpleNamespace(call=invoke)
+    with pytest.raises(interruption):
+        asyncio.run(chat.send(None))
+    results = manager.get_messages_by_role("tool")
+    assert [m["tool_call_id"] for m in results] == ["done", "interrupted", "queued"]
+    assert results[0]["content"] == "completed result"
+    assert "unknown" in results[1]["content"].lower()
+    assert "not run" in results[2]["content"].lower()
+    assert invoke.await_count == 2
+    assert formats.load(session.directory / "messages.json") == manager.history
+    assert formats.load(resume_path(Path("sessions"), session.id)) == manager.history
 
 
 def test_interactive_session(fake_client, monkeypatch, capsys):

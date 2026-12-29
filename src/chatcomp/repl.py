@@ -171,9 +171,18 @@ class Chat:
                 logger.error("Unexpected tool request or tool round limit reached")
                 return 1
             self.add("assistant", reply.content, tool_calls=reply.calls)
-            for call in reply.calls:
-                self.ui.note(f"  {self.ui.label('tool')} · {call['function']['name']}", "38;5;215")
-                result = await self.tools.call(call, self.confirm)
+            for index, call in enumerate(reply.calls):
+                try:
+                    self.ui.note(f"  {self.ui.label('tool')} · {call['function']['name']}", "38;5;215")
+                    result = await self.tools.call(call, self.confirm)
+                except (asyncio.CancelledError, KeyboardInterrupt):
+                    # A remote operation may have completed. Close each outstanding
+                    # ID without replaying an operation that could have side effects.
+                    self.add("tool", "Interrupted. Outcome unknown.", tool_call_id=call["id"])
+                    for queued in reply.calls[index + 1 :]:
+                        self.add("tool", "Not run. Tool round cancelled.", tool_call_id=queued["id"])
+                    self.session.snapshot(self.manager.history)
+                    raise
                 self.add("tool", result, tool_call_id=call["id"])
             self.session.snapshot(self.manager.history)
         return 1
@@ -244,7 +253,10 @@ class Chat:
             except asyncio.CancelledError:
                 if asyncio.current_task().cancelling() > 1:
                     raise
-                self.ui.note("\nCancelled. /retry to send again or Ctrl-C to exit.", "33")
+                if (self.manager.get_last_message() or {}).get("role") == "tool":
+                    self.ui.note("\nCancelled. Check tool outcomes before continuing.", "33")
+                else:
+                    self.ui.note("\nCancelled. /retry to send again or Ctrl-C to exit.", "33")
             except (EOFError, KeyboardInterrupt):
                 self.ui.note("")
                 return 0

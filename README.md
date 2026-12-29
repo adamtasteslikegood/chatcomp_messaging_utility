@@ -108,6 +108,8 @@ chatcomp --mcp-http http://127.0.0.1:8000/mcp --allow-tool lookup -p 'Look up it
 
 Interactive calls show the function and arguments and default to declining. Repeat `--allow-tool NAME` to preapprove exact names. Scripts expose only explicitly allowed functions. Tool-enabled requests use non-streaming responses for complete arguments, with a limit of eight tool rounds per user turn. This is an MCP client. Hosting an MCP server remains on the [roadmap](ROADMAP.md).
 
+If you interrupt a tool call, chatcomp keeps completed results and marks the active call's outcome as unknown. Queued calls are marked as not run. Check the remote operation before asking the model to try it again.
+
 ## Contribute
 
 See [Contributing](CONTRIBUTING.md) for local checks, [the roadmap](ROADMAP.md) for milestones and [the security policy](SECURITY.md) for reporting vulnerabilities. Ask setup questions in [Discussions](https://github.com/adamtasteslikegood/chatcomp_messaging_utility/discussions).
