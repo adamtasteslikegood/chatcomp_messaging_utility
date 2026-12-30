@@ -1,5 +1,24 @@
 # Progress
 
+## 2026-12-30 — Review of public transcript changes
+
+- [#6](https://github.com/adamtasteslikegood/chatcomp_messaging_utility/pull/6)
+  merged via the stack at `6e7cede`. All four inline threads have replies and are resolved.
+  The 24 indexed exports remain on main. A removed working file remains in the source
+  branch history. A clean final diff does not establish erasure.
+- [#8](https://github.com/adamtasteslikegood/chatcomp_messaging_utility/pull/8)
+  is open at `52ce837` with 16 successful checks and no comments, reviews or threads.
+  Main has no active protection. No feature or test references to the four added
+  root Markdown filenames were found. Assess publication separately from CI.
+- Isolated copies without the four additions or existing exports passed Ruff lint and
+  format, 99 tests on each Python 3.12–3.15, both MCP transports, 91% configured
+  coverage and the core wheel check on 3.12. Separate synthetic loopback checks
+  identified two review-path gaps. Keep the details private per [SECURITY.md](../SECURITY.md).
+  No provider calls, archive uploads, PR writes or app changes.
+- Saved the detailed review locally under ignored `.chatcomp/reviews/`. Verified the
+  difference between ignored and tracked exports in a disposable repository and
+  shared a [synthetic Git example](https://github.com/adamtasteslikegood/chatcomp_messaging_utility/discussions/4#discussioncomment-20901124).
+
 ## 2026-12-28 — Local transcript tools
 
 - Started `feat/transcript-tools` from merged `main` (`6e7cede`). The goal is to turn

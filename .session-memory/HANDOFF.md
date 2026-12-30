@@ -4,9 +4,13 @@
 
 The M2 CLI, shared handoff and evaluation examples merged through
 [stack #7](https://github.com/adamtasteslikegood/chatcomp_messaging_utility/stack/7).
-`feat/transcript-tools` adds [offline transforms and local stdio tools](../docs/transcript-tools.md)
-on top of `6e7cede`. Check the live branch and worktree before resuming.
-Local example conversations are untracked. Keep them out of commits and provider requests.
+[PR #8](https://github.com/adamtasteslikegood/chatcomp_messaging_utility/pull/8)
+adds [offline transforms and local stdio tools](../docs/transcript-tools.md)
+on top of `6e7cede`. Review only. The public head `52ce837` includes four root
+Markdown additions. ~~Local examples are untracked~~ was true before the push.
+Keep review fixtures synthetic. The suite passes without these additions. Check
+provider error handling and review completion before publishing a new revision.
+No cleanup, upload or merge was performed.
 
 ## Project state
 
@@ -22,5 +26,4 @@ Local example conversations are untracked. Keep them out of commits and provider
   loopback and the real stdio SDK. Live model performance remains unverified.
 - The [short queue](TODO.md) flags the pending history addition decision.
 
-**Next action** Review the local transcript changes and [usage examples](../docs/transcript-tools.md)
-before deciding how to integrate them.
+**Next action** Confirm the archive and publication scope for the four supporting files before updating #8.
