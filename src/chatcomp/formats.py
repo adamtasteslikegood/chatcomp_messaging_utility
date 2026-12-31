@@ -1,6 +1,7 @@
 """Transcript codecs and private, atomic UTF-8 file operations."""
 
 import json
+import math
 import os
 import re
 import tempfile
@@ -32,6 +33,24 @@ def encode_lines(messages):
     return "".join(json.dumps(m, ensure_ascii=False) + "\n" for m in messages)
 
 
+def _validate_partial(item: dict) -> None:
+    """Skip only valid journal fragments during strict transcript extraction."""
+    ts, index = item.get("ts"), item.get("index")
+    valid_ts = type(ts) is int or (isinstance(ts, float) and math.isfinite(ts))
+    if isinstance(ts, str):
+        valid_ts = bool(ts.strip())
+    if (
+        not isinstance(item["partial"], bool)
+        or "replace_history" in item
+        or type(index) is not int
+        or index < 0
+        or not valid_ts
+    ):
+        raise ValueError("Invalid partial journal record")
+    if item["partial"]:
+        normalize(item)
+
+
 def decode_lines(text, *, strict=False):
     messages = []
     for number, line in enumerate(text.split("\n"), 1):
@@ -39,6 +58,8 @@ def decode_lines(text, *, strict=False):
             continue
         try:
             item = json.loads(line)
+            if strict and isinstance(item, dict) and "partial" in item:
+                _validate_partial(item)
             if isinstance(item, dict) and "role" not in item and "replace_history" in item:
                 messages = validate(item["replace_history"])
             elif isinstance(item, dict) and "ts" in item and "index" in item:

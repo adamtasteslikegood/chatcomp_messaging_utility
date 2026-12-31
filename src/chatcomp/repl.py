@@ -202,6 +202,7 @@ class Chat:
             model=self.settings.model,
             stream=self.settings.stream,
             max_response_time_ms=self.settings.max_response_time_ms,
+            log_tracebacks=self.session.directory is not None,
             emit=emit if live else None,
             tools=schemas,
             on_partial=partial,

@@ -61,15 +61,18 @@ chatcomp transcript blocks history.md --lang python | jq -s '{lang:"python", cod
 ## Input and selection rules
 
 - Supply a UTF-8 file or pipe data to `markdown` or `blocks`. A missing path or `-` reads
-  stdin. Use `--input-format markdown|json|jsonl` to override the extension or stdin
+  stdin. Use `--input-format plain|markdown|json|jsonl` to override the extension or stdin
   detection, for example when a standalone answer starts with a Markdown link.
 - JSON accepts an array of messages, a `{"messages":[...]}` wrapper, a single message
   or a `chatcomp -f json` answer. JSONL accepts message records and ChatComp journals.
-  Replacements take effect and partial responses are excluded. An invalid journal
-  record stops extraction so that a damaged history cannot silently yield partial code.
+  Replacements take effect and partial responses are excluded. A `partial` marker must
+  be a boolean on a message with `ts` and `index`. An invalid journal record stops
+  extraction so that a damaged history cannot silently yield partial code.
 - ChatComp Markdown is decoded before looking for fences. An ordinary Markdown answer
   such as a `/write` export counts as a single `user` message. Omit `--role` for these
   files. For full histories, use `--role assistant` to exclude examples from prompts.
+  If an answer starts with a heading such as `## Example` followed by a `markdown`
+  fence, use `--input-format plain` to keep that fence as part of the answer.
 - Block and message numbers start at 1 **after** role selection. Language filters
   preserve these indices. Use identical role filters when listing and extracting.
 - Fences start on their own line with up to three spaces and at least three backticks
@@ -119,7 +122,7 @@ object containing `status` (`approved`, `needs_fix` or `reject`) and an `issues`
 whose entries have `severity` and `description`. Approval requires exactly one assistant
 text response with `finish_reason: "stop"`, no refusal and no tool or function calls.
 Missing completion metadata, interrupted or filtered output, conflicting answers,
-malformed JSON, duplicate fields and critical or major findings yield `hold`.
+malformed JSON, duplicate fields, nonfinite numbers and critical or major findings yield `hold`.
 A failed request also yields `hold` and exit code 1, with a brief diagnostic on stderr.
 Keep the complete JSON result for a review ledger. An external orchestrator can request
 a revision, cap review rounds and decide what happens next. This command never applies

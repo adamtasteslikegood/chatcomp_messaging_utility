@@ -80,6 +80,21 @@ def test_plain_markdown_keeps_nested_fences_and_indentation_and_ignores_inline_t
     ]
 
 
+def test_plain_input_preserves_markdown_that_looks_like_a_chatcomp_export(run, tmp_path):
+    source = tmp_path / "example.md"
+    source.write_text("## Example\n\n```markdown\nx\n```\n")
+    assert run("blocks", str(source)) == ""
+    assert json.loads(run("blocks", str(source), "--input-format", "plain")) == {
+        "lang": "markdown",
+        "code": "x",
+    }
+
+
+@pytest.mark.parametrize("command", ["markdown", "blocks", "prepare", "serve"])
+def test_help_includes_a_command_example(run, command):
+    assert f"Try chatcomp transcript {command} " in " ".join(run(command, "--help").split())
+
+
 def test_chatcomp_json_stdout_and_single_message_are_pipe_inputs(run):
     raw = {"content": "```β\n♥\n```", "session_id": "abc"}
     assert run("blocks", "--role", "assistant", "--format", "first", stdin=json.dumps(raw)) == "♥\n"
@@ -98,6 +113,25 @@ def test_blocks_replay_replacements_and_skip_partial_journal_entries(run):
         ]
     )
     assert run("blocks", "--format", "concat", "--lang", "sh", stdin=journal) == "new\n"
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"partial": "false", "ts": 1, "index": 1},
+        {"partial": True, "index": 1},
+        {"partial": True, "ts": 1},
+        {"partial": True, "ts": 1, "index": -1},
+        {"partial": True, "ts": None, "index": 1},
+        {"partial": True, "ts": 1, "index": 1, "content": None},
+    ],
+)
+def test_invalid_partial_records_stop_extraction_even_when_other_messages_are_valid(run, fields):
+    message = {"role": "assistant", "content": "```py\nx=1\n```"}
+    damaged = json.dumps({**message, **fields})
+    journal = json.dumps(message) + "\n" + damaged
+    assert "line 2" in run("blocks", "--input-format", "jsonl", stdin=journal, status=2)
+    assert "line 1" in run("blocks", stdin=damaged, status=2)
 
 
 def test_raw_first_index_and_concat_never_mix_languages_or_overwrite(run, tmp_path):

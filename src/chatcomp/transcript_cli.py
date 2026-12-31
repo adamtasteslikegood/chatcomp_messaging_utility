@@ -13,12 +13,27 @@ from .transcript import code_blocks, parse_transcript, raw_code, render_markdown
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="chatcomp transcript", description="Process a saved conversation or an answer on stdin."
+        prog="chatcomp transcript",
+        description="Process a saved conversation or an answer on stdin.",
+        epilog="Try chatcomp transcript blocks answer.md -f list",
     )
     commands = parser.add_subparsers(dest="command", required=True)
-    markdown = commands.add_parser("markdown", help="Render role headings or a lossless ChatComp export.")
-    markdown.add_argument("--style", choices=("readable", "chatcomp"), default="readable")
-    blocks = commands.add_parser("blocks", help="Emit fenced code as JSONL, a JSON array or raw code.")
+    markdown = commands.add_parser(
+        "markdown",
+        help="Render role headings or a lossless ChatComp export.",
+        epilog="Try chatcomp transcript markdown messages.json --style chatcomp -o archive.md",
+    )
+    markdown.add_argument(
+        "--style",
+        choices=("readable", "chatcomp"),
+        default="readable",
+        help="Show readable role headings (default) or preserve all fields in a ChatComp archive.",
+    )
+    blocks = commands.add_parser(
+        "blocks",
+        help="Emit fenced code as JSONL, a JSON array or raw code.",
+        epilog="Try chatcomp transcript blocks answer.md --lang python -f first",
+    )
     blocks.add_argument("--lang", help="Filter by language tag, ignoring case. Untagged fences use text.")
     blocks.add_argument("--index", type=int, help="One-based block number after role selection.")
     blocks.add_argument(
@@ -29,7 +44,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="Default jsonl. list shows indices and sizes. first writes one block. concat joins --lang.",
     )
     prepare = commands.add_parser(
-        "prepare", allow_abbrev=False, help="Format and lint one Python block from JSON on stdin."
+        "prepare",
+        allow_abbrev=False,
+        help="Format and lint one Python block from JSON on stdin.",
+        epilog="Try chatcomp transcript prepare < block.json",
     )
     prepare.add_argument(
         "--review",
@@ -38,13 +56,22 @@ def build_parser() -> argparse.ArgumentParser:
         help="Send the spec file and clean code to the configured provider for one review.",
     )
     connection_options(prepare)
-    serve = commands.add_parser("serve", help="Serve one file to a local MCP client over stdio.")
+    serve = commands.add_parser(
+        "serve",
+        help="Serve one file to a local MCP client over stdio.",
+        epilog="Try chatcomp transcript serve archive.md --role assistant",
+    )
     serve.add_argument("source", help="UTF-8 file to snapshot once. Stdin is reserved for MCP.")
     serve.add_argument("--output-dir", type=Path, help="Allow new files in this existing directory.")
     serve.add_argument("--max-chars", type=int, default=4096, help="Characters per code or Markdown page.")
     serve.add_argument("--ruff", action="store_true", help="Offer local Python formatting and lint checks.")
     for command in (markdown, blocks, serve):
-        command.add_argument("--input-format", choices=("auto", "markdown", "json", "jsonl"), default="auto")
+        command.add_argument(
+            "--input-format",
+            choices=("auto", "plain", "markdown", "json", "jsonl"),
+            default="auto",
+            help="Detect by extension or content (default). Use plain to read one answer literally.",
+        )
         command.add_argument("--role", help="Keep only this role, e.g. assistant.")
     for command in (markdown, blocks):
         command.add_argument("source", nargs="?", default="-", help="UTF-8 file, or - for stdin (default).")

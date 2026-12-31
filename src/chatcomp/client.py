@@ -52,7 +52,10 @@ class Reply:
             choice = response.choices[0]
             message = choice.message
             if message.content:
-                self.chunks.append(message.content)
+                # Metrics also render the reply after a failed request. Keep invalid
+                # content out of the buffer so reporting the failure stays safe.
+                content = normalize({"role": "assistant", "content": message.content})["content"]
+                self.chunks.append(content)
             self.calls = [
                 call.model_dump(exclude_none=True) for call in getattr(message, "tool_calls", None) or []
             ]
@@ -122,6 +125,7 @@ async def complete(
     emit: Callable | None = None,
     tools=None,
     on_partial=None,
+    log_tracebacks: bool = False,
 ) -> Reply:
     """Tool rounds use non-streaming completions to receive complete function arguments."""
     messages = request_messages(source)
@@ -152,13 +156,14 @@ async def complete(
         raise
     except Exception as error:  # noqa: BLE001 - preserve the conversation on provider failure
         metrics.error = type(error).__name__
-        # Provider exceptions can include the request and response bodies. Keep
-        # them off the log record even when no session formatter is attached.
-        logger.error("Request failed (%s) after %d ms", metrics.error, metrics._elapsed())
+        # Only a chat session with a private error log opts in to exception details.
+        logger.error(
+            "Request failed (%s) after %d ms", metrics.error, metrics._elapsed(), exc_info=log_tracebacks
+        )
     try:
         metrics.finish(messages, reply.text or str(reply.calls or ""), reply.usage)
     except (TypeError, ValueError, ArithmeticError):
-        logger.warning("Cannot calculate token metrics")
+        logger.warning("Cannot calculate token metrics", exc_info=log_tracebacks)
     return reply
 
 

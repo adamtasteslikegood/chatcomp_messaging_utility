@@ -313,6 +313,19 @@ def test_review_cli_reports_only_a_summary_on_provider_error(provider):
     assert not Path(".chatcomp").exists()
 
 
+def test_session_keeps_the_request_traceback_in_the_private_error_log(provider, capsys):
+    assert main(["-m", "review-error", "-p", "sample-spec-marker", "--no-stream"]) == 1
+    output = capsys.readouterr()
+    [session] = Path(".chatcomp/sessions").iterdir()
+    errors = (session / "errors.log").read_text()
+    assert "Traceback (most recent call last)" in errors and "BadRequestError" in errors
+    assert "sk-local-fake-value" not in errors
+    for diagnostic in (output.err, (session / "session.log").read_text()):
+        assert "Request failed" in diagnostic
+        assert "Traceback" not in diagnostic and "sample-spec-marker" not in diagnostic
+        assert "sk-local-fake-value" not in diagnostic and "fixture diagnostic" not in diagnostic
+
+
 @pytest.mark.parametrize(
     ("finish", "extra", "expected"),
     [
@@ -352,6 +365,27 @@ def test_review_does_not_choose_between_conflicting_answers(provider, review_cho
     result = _run_review_cli("review-response")
     assert len(provider) == 1
     assert result.returncode == 1 and json.loads(result.stdout)["status"] == "hold"
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        {"text": "unexpected object"},
+        ["unexpected string"],
+        '{"status":"approved","issues":[],"score":NaN}',
+        '{"status":"approved","issues":[],"score":Infinity}',
+        '{"status":"approved","issues":[],"score":1e9999}',
+        r'{"status":"approved","issues":[],"note":"\ud800"}',
+    ],
+)
+def test_review_cli_holds_malformed_content_and_returns_json(provider, review_choices, content):
+    message = {"role": "assistant", "content": content}
+    review_choices.append({"index": 0, "message": message, "finish_reason": "stop"})
+    result = _run_review_cli("review-response")
+    assert len(provider) == 1
+    assert result.returncode == 1
+    assert "Traceback" not in result.stderr
+    assert json.loads(result.stdout)["status"] == "hold"
 
 
 def test_chatcomp_can_use_its_own_transcript_server_without_resending_history(provider, capfd):

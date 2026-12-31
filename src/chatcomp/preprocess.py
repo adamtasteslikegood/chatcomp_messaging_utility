@@ -69,7 +69,10 @@ def _unique_fields(pairs):
 def _verdict(text: str) -> dict:
     try:
         data = json.loads(text, object_pairs_hook=_unique_fields)
-    except ValueError:
+        # Also check optional fields. Python accepts nonfinite numbers and unpaired
+        # surrogates on input, but neither can be emitted as interoperable UTF-8 JSON.
+        json.dumps(data, ensure_ascii=False, allow_nan=False).encode("utf-8")
+    except (ValueError, RecursionError):
         data = None
     if (
         not isinstance(data, dict)

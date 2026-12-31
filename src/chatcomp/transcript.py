@@ -14,6 +14,8 @@ Style = Literal["readable", "chatcomp"]
 
 def parse_transcript(text: str, input_format: str = "auto") -> list[Message]:
     """Accept a history, a single response, a journal or a standalone Markdown answer."""
+    if input_format == "plain":
+        return [{"role": "user", "content": text}]
     if input_format == "auto" and not text.lstrip().startswith(("[", "{")):
         input_format = "markdown"
     if input_format == "markdown":
@@ -29,7 +31,7 @@ def parse_transcript(text: str, input_format: str = "auto") -> list[Message]:
     if isinstance(data, dict):
         if "messages" in data:
             data = data["messages"]
-        elif "replace_history" in data or ("index" in data and "ts" in data):
+        elif "replace_history" in data or "partial" in data or ("index" in data and "ts" in data):
             return formats.decode_lines(text, strict=True)
         else:
             # A single 'chatcomp -f json' response omits the assistant role.

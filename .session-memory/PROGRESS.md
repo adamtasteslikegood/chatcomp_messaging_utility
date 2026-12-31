@@ -9,8 +9,11 @@
 - Added fresh-process loopback tests for concise diagnostics and a single complete
   answer before approval. The tests reproduced the review findings on the original code.
 - Bound MCP child diagnostics to the current stderr after a focused test exposed a
-  closed handle on the second invocation. Both stdio cases pass together. Ruff and
-  109 tests passed locally on Python 3.12–3.15 with 91% configured coverage.
+  closed handle on the second invocation. Both stdio cases pass together.
+- Cross-review led to regression tests for private session logging, malformed review
+  output and partial journal markers. Added literal input for standalone Markdown
+  that resembles an archive, plus examples in CLI help. Ruff and all 127 tests
+  passed locally on Python 3.12–3.15 with 91% configured coverage.
 
 ## 2026-12-30 — Review of public transcript changes
 
