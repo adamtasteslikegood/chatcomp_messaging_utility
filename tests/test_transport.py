@@ -4,8 +4,10 @@ import io
 import json
 import os
 import shlex
+import subprocess
 import sys
 import threading
+from contextlib import redirect_stderr
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -16,7 +18,13 @@ from chatcomp.formats import load
 
 
 @pytest.fixture
-def provider(tmp_path, monkeypatch):
+def review_choices():
+    """Optional non-streaming responses for the approval tests."""
+    return []
+
+
+@pytest.fixture
+def provider(tmp_path, monkeypatch, review_choices):
     calls = []
     usage = {"prompt_tokens": 6, "completion_tokens": 3, "total_tokens": 9}
 
@@ -28,11 +36,16 @@ def provider(tmp_path, monkeypatch):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             calls.append(body)
             body["_path"] = self.path
-            if body["model"] == "reject" or (body["model"] == "legacy" and "stream_options" in body):
+            if body["model"] in ("reject", "review-error") or (
+                body["model"] == "legacy" and "stream_options" in body
+            ):
                 self.send_response(400)
                 self.send_header("Content-Type", "application/json")
                 self.end_headers()
-                self.wfile.write(b'{"error":{"message":"invalid options"}}')
+                detail = "invalid options"
+                if body["model"] == "review-error":
+                    detail = "fixture diagnostic: sk-local-fake-value sample-spec-marker"
+                self.wfile.write(json.dumps({"error": {"message": detail}}).encode())
                 return
             self.send_response(200)
             stream = body["stream"]
@@ -49,6 +62,14 @@ def provider(tmp_path, monkeypatch):
                 self.wfile.write(b"data: [DONE]\n\n")
             else:
                 message = {"role": "assistant", "content": "hello"}
+                if body["model"] == "review-ok":
+                    message["content"] = '{"status":"approved","issues":[]}'
+                if body["model"] == "review-conflict":
+                    message["content"] = (
+                        '{"status":"approved","issues":[{"severity":"major","description":"Wrong result"}]}'
+                    )
+                if body["model"] == "review-duplicate":
+                    message["content"] = '{"status":"reject","status":"approved","issues":[]}'
                 if body.get("tools") and body["messages"][-1]["role"] != "tool":
                     message["content"] = None
                     message["tool_calls"] = [
@@ -58,9 +79,14 @@ def provider(tmp_path, monkeypatch):
                             "function": {"name": "double", "arguments": '{"x":4}'},
                         }
                     ]
+                    if body["model"] == "read-block":
+                        message["tool_calls"][0]["function"] = {
+                            "name": "extract_code",
+                            "arguments": '{"index":1}',
+                        }
                 data = {
                     **base,
-                    "choices": [{"message": message, "index": 0, "finish_reason": "stop"}],
+                    "choices": review_choices or [{"message": message, "index": 0, "finish_reason": "stop"}],
                     "usage": usage,
                 }
                 self.wfile.write(json.dumps(data).encode())
@@ -154,7 +180,9 @@ def test_mcp_client(transport, provider, tmp_path, capfd):
     pytest.importorskip("mcp")
     if transport == "stdio":
         server = tmp_path / "tools.py"
-        server.write_text("""from mcp.server.fastmcp import FastMCP
+        server.write_text("""import sys
+from mcp.server.fastmcp import FastMCP
+print("local tool started", file=sys.stderr, flush=True)
 app = FastMCP("test")
 @app.tool()
 def double(x: int) -> int:
@@ -162,7 +190,10 @@ def double(x: int) -> int:
 app.run()
 """)
         args = ["--mcp-stdio", shlex.join([sys.executable, str(server)])]
-        assert main([*args, "--allow-tool", "double", "-p", "run"]) == 0
+        log = tmp_path / "tool.log"
+        with log.open("w") as stream, redirect_stderr(stream):
+            assert main([*args, "--allow-tool", "double", "-p", "run"]) == 0
+        assert "local tool started" in log.read_text()
     else:
         import socket
         import time
@@ -217,3 +248,158 @@ def test_endpoint(provider, monkeypatch):
     reply = asyncio.run(run())
     assert reply.text == "hello" and reply.metrics.endpoint == url
     assert provider[0]["_path"] == "/v1/search"
+
+
+@pytest.mark.parametrize(
+    ("model", "expected"),
+    [
+        ("review-ok", "approved"),
+        ("review-conflict", "hold"),
+        ("review-duplicate", "hold"),
+        ("local", "hold"),
+        ("reject", "hold"),
+    ],
+)
+def test_only_explicit_review_can_approve_one_prepared_candidate(
+    provider, monkeypatch, capsys, model, expected
+):
+    Path("approved.md").write_text("Set x to one.")
+    raw = json.dumps({"lang": "python", "code": "x=1", "history": "omit me"})
+    monkeypatch.setattr(sys, "stdin", io.StringIO(raw))
+    result = main(["transcript", "prepare", "--review", "approved.md", "-m", model])
+    assert result == (0 if expected == "approved" else 1)
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["status"] == expected
+    assert payload["code"] == "x = 1\n"
+    assert len(provider) == 1
+    request = provider[0]
+    assert request["_path"] == "/v1/chat/completions" and not request["stream"]
+    assert len(request["messages"]) == 2 and not request.get("tools")
+    user = json.loads(request["messages"][1]["content"])
+    assert user["spec"] == "Set x to one." and user["code"] == payload["code"]
+    assert "omit me" not in json.dumps(request)
+    if model == "review-conflict":
+        assert payload["review"]["issues"][0]["severity"] == "major"
+
+
+def _run_review_cli(model):
+    """Run without logging or credentials inherited from the test runner."""
+    Path("approved.md").write_text("sample-spec-marker")
+    return subprocess.run(
+        [sys.executable, "-m", "chatcomp", "transcript", "prepare", "--review", "approved.md", "-m", model],
+        input=json.dumps({"lang": "python", "code": "x=1"}),
+        env={
+            "PATH": os.environ["PATH"],
+            "HOME": str(Path.cwd()),
+            "PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src"),
+            "CHATCOMP_BASE_URL": os.environ["CHATCOMP_BASE_URL"],
+            "CHATCOMP_API_KEY": os.environ["CHATCOMP_API_KEY"],
+        },
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+
+
+def test_review_cli_reports_only_a_summary_on_provider_error(provider):
+    result = _run_review_cli("review-error")
+    assert len(provider) == 1
+    assert result.returncode == 1 and json.loads(result.stdout)["status"] == "hold"
+    assert "Request failed" in result.stderr
+    for marker in ("sk-local-fake-value", "sample-spec-marker", "fixture diagnostic", "Traceback"):
+        assert marker not in result.stderr + result.stdout
+    assert len(result.stderr.splitlines()) == 1
+    assert not Path(".chatcomp").exists()
+
+
+def test_session_keeps_the_request_traceback_in_the_private_error_log(provider, capsys):
+    assert main(["-m", "review-error", "-p", "sample-spec-marker", "--no-stream"]) == 1
+    output = capsys.readouterr()
+    [session] = Path(".chatcomp/sessions").iterdir()
+    errors = (session / "errors.log").read_text()
+    assert "Traceback (most recent call last)" in errors and "BadRequestError" in errors
+    assert "sk-local-fake-value" not in errors
+    for diagnostic in (output.err, (session / "session.log").read_text()):
+        assert "Request failed" in diagnostic
+        assert "Traceback" not in diagnostic and "sample-spec-marker" not in diagnostic
+        assert "sk-local-fake-value" not in diagnostic and "fixture diagnostic" not in diagnostic
+
+
+@pytest.mark.parametrize(
+    ("finish", "extra", "expected"),
+    [
+        ("stop", {}, "approved"),
+        ("length", {}, "hold"),
+        ("content_filter", {}, "hold"),
+        (None, {}, "hold"),
+        ("stop", {"refusal": "declined"}, "hold"),
+        ("stop", {"role": "user"}, "hold"),
+        (
+            "stop",
+            {
+                "tool_calls": [
+                    {"id": "t", "type": "function", "function": {"name": "lookup", "arguments": "{}"}}
+                ]
+            },
+            "hold",
+        ),
+        ("stop", {"function_call": {"name": "lookup", "arguments": "{}"}}, "hold"),
+    ],
+)
+def test_review_cli_requires_complete_text(provider, review_choices, finish, extra, expected):
+    msg = {"role": "assistant", "content": '{"status":"approved","issues":[]}', **extra}
+    review_choices.append({"message": msg, "index": 0, "finish_reason": finish})
+    result = _run_review_cli("review-response")
+    assert len(provider) == 1
+    assert result.returncode == (0 if expected == "approved" else 1)
+    data = json.loads(result.stdout)
+    assert data["status"] == data["review"]["status"] == expected
+    assert not Path(".chatcomp").exists()
+
+
+def test_review_does_not_choose_between_conflicting_answers(provider, review_choices):
+    for index, status in enumerate(("approved", "reject")):
+        message = {"role": "assistant", "content": json.dumps({"status": status, "issues": []})}
+        review_choices.append({"index": index, "message": message, "finish_reason": "stop"})
+    result = _run_review_cli("review-response")
+    assert len(provider) == 1
+    assert result.returncode == 1 and json.loads(result.stdout)["status"] == "hold"
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        {"text": "unexpected object"},
+        ["unexpected string"],
+        '{"status":"approved","issues":[],"score":NaN}',
+        '{"status":"approved","issues":[],"score":Infinity}',
+        '{"status":"approved","issues":[],"score":1e9999}',
+        r'{"status":"approved","issues":[],"note":"\ud800"}',
+    ],
+)
+def test_review_cli_holds_malformed_content_and_returns_json(provider, review_choices, content):
+    message = {"role": "assistant", "content": content}
+    review_choices.append({"index": 0, "message": message, "finish_reason": "stop"})
+    result = _run_review_cli("review-response")
+    assert len(provider) == 1
+    assert result.returncode == 1
+    assert "Traceback" not in result.stderr
+    assert json.loads(result.stdout)["status"] == "hold"
+
+
+def test_chatcomp_can_use_its_own_transcript_server_without_resending_history(provider, capfd):
+    pytest.importorskip("mcp")
+    path = Path("two answers.md")
+    path.write_text("```python\nx = 2\n```\n```sh\nhidden-block\n```")
+    command = shlex.join([sys.executable, "-m", "chatcomp", "transcript", "serve", str(path)])
+    assert (
+        main(["--mcp-stdio", command, "--allow-tool", "extract_code", "-m", "read-block", "-p", "inspect"])
+        == 0
+    )
+    assert capfd.readouterr().out == "hello\n"
+    assert len(provider) == 2
+    assert [t["function"]["name"] for t in provider[0]["tools"]] == ["extract_code"]
+    tool = provider[1]["messages"][-1]
+    assert tool["role"] == "tool" and json.loads(tool["content"])["structuredContent"]["code"] == "x = 2"
+    assert "hidden-block" not in json.dumps(provider)

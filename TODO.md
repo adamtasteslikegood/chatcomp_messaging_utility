@@ -106,7 +106,8 @@ File references are to commit `ca9c8a1`. `loop.py` = `openai-ccc-messaging-loop.
 - [ ] Shell completions, abbreviations, user command plugins
 - [x] MCP client over stdio and Streamable HTTP, including function calling and approval
 - [x] Terminal colors, Powerline and Nerd Font themes, multiline and file commands
-- [ ] HTML codec · FastAPI serve · MCP server
+- [x] [Offline transcript transforms, Python preparation and stdio tools](docs/transcript-tools.md)
+- [ ] HTML codec · FastAPI serve · MCP server for live session operations
 - [ ] SPEC-03 `/change` → worktree (M6), then the PR and relaunch loop (M7)
 
 ## Decisions needed (from spec Open Questions)

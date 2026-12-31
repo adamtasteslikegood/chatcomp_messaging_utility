@@ -24,6 +24,7 @@ def build_parser() -> argparse.ArgumentParser:
   chatcomp -u http://localhost:8000/v1 --api-key-env LOCAL_KEY -t 30000
   chatcomp --mcp-http http://localhost:8001/mcp --allow-tool lookup -p "Find my notes"
   chatcomp --mcp-stdio "python tools.py"
+  chatcomp transcript --help    Convert histories and extract fenced code offline
 
 Settings use flags, then environment, project .env, interactive answers and defaults.
 Type /help in chat for commands. Exit codes are 0 success, 1 request or I/O failure,
@@ -42,7 +43,7 @@ Type /help in chat for commands. Exit codes are 0 success, 1 request or I/O fail
     return parser
 
 
-def _provider_options(parser):
+def connection_options(parser):
     provider = parser.add_argument_group("Provider")
     provider.add_argument("-m", "--model", help="Model ID (CHATCOMP_MODEL).")
     provider.add_argument("-u", "--base-url", help="API root including version (CHATCOMP_BASE_URL).")
@@ -57,6 +58,11 @@ def _provider_options(parser):
         type=int,
         help="Request deadline in ms (CHATCOMP_TIMEOUT_MS, default 360000).",
     )
+    return provider
+
+
+def _provider_options(parser):
+    provider = connection_options(parser)
     provider.add_argument(
         "--stream", action=argparse.BooleanOptionalAction, help="Stream tokens (CHATCOMP_STREAM, default on)."
     )
@@ -213,6 +219,11 @@ def prepare(args):
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] == "transcript":
+        from .transcript_cli import main as transcript_main
+
+        return transcript_main(argv[1:])
     parser = build_parser()
     args = parser.parse_args(argv)
     import asyncio

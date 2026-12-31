@@ -2,6 +2,7 @@
 
 import json
 import shlex
+import sys
 from contextlib import AsyncExitStack, asynccontextmanager
 
 from .logging_setup import logger
@@ -24,7 +25,8 @@ async def connect(args):
             argv = shlex.split(args.mcp_stdio)
             if not argv:
                 raise ValueError("Missing MCP command")
-            transport = stdio_client(StdioServerParameters(command=argv[0], args=argv[1:]))
+            # The SDK default binds stderr at import, which can outlive a previous CLI invocation.
+            transport = stdio_client(StdioServerParameters(command=argv[0], args=argv[1:]), errlog=sys.stderr)
         else:
             transport = streamable_http_client(args.mcp_http)
         read, write, *_ = await stack.enter_async_context(transport)

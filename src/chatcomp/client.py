@@ -28,6 +28,7 @@ class Reply:
     chunks: list[Content] = field(default_factory=list)
     calls: list[dict] = field(default_factory=list)
     usage: Any = None
+    complete_text: bool = False
 
     @property
     def text(self):
@@ -48,12 +49,27 @@ class Reply:
     def read_message(self, response):
         self.usage = getattr(response, "usage", None)
         if response.choices:
-            message = response.choices[0].message
+            choice = response.choices[0]
+            message = choice.message
             if message.content:
-                self.chunks.append(message.content)
+                # Metrics also render the reply after a failed request. Keep invalid
+                # content out of the buffer so reporting the failure stays safe.
+                content = normalize({"role": "assistant", "content": message.content})["content"]
+                self.chunks.append(content)
             self.calls = [
                 call.model_dump(exclude_none=True) for call in getattr(message, "tool_calls", None) or []
             ]
+            # Only the single, final text response can be used as a review decision.
+            # Other clients can still display partial text and process tool calls.
+            self.complete_text = (
+                len(response.choices) == 1
+                and getattr(choice, "finish_reason", None) == "stop"
+                and getattr(message, "role", None) == "assistant"
+                and isinstance(message.content, str)
+                and getattr(message, "refusal", None) is None
+                and getattr(message, "function_call", None) is None
+                and not self.calls
+            )
 
 
 async def _send(client, request, url=None):
@@ -109,6 +125,7 @@ async def complete(
     emit: Callable | None = None,
     tools=None,
     on_partial=None,
+    log_tracebacks: bool = False,
 ) -> Reply:
     """Tool rounds use non-streaming completions to receive complete function arguments."""
     messages = request_messages(source)
@@ -139,11 +156,14 @@ async def complete(
         raise
     except Exception as error:  # noqa: BLE001 - preserve the conversation on provider failure
         metrics.error = type(error).__name__
-        logger.error("Request failed (%s) after %d ms", metrics.error, metrics._elapsed(), exc_info=True)
+        # Only a chat session with a private error log opts in to exception details.
+        logger.error(
+            "Request failed (%s) after %d ms", metrics.error, metrics._elapsed(), exc_info=log_tracebacks
+        )
     try:
         metrics.finish(messages, reply.text or str(reply.calls or ""), reply.usage)
     except (TypeError, ValueError, ArithmeticError):
-        logger.warning("Cannot calculate token metrics", exc_info=True)
+        logger.warning("Cannot calculate token metrics", exc_info=log_tracebacks)
     return reply
 
 
