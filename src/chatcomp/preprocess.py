@@ -115,11 +115,12 @@ async def review(candidate: dict, spec_file: Path, flags: dict) -> dict:
             model=settings.model,
             max_response_time_ms=settings.max_response_time_ms,
         )
-    verdict = (
-        {"status": "hold", "error": "Reviewer request failed"}
-        if reply.metrics.error
-        else _verdict(reply.text)
-    )
+    if reply.metrics.error:
+        verdict = {"status": "hold", "error": "Reviewer request failed"}
+    elif not reply.complete_text:
+        verdict = {"status": "hold", "error": "Expected one complete reviewer answer"}
+    else:
+        verdict = _verdict(reply.text)
     approved = verdict["status"] == "approved" and not any(
         issue["severity"] in ("critical", "major") for issue in verdict["issues"]
     )

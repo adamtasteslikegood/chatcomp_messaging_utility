@@ -6,11 +6,9 @@ The M2 CLI, shared handoff and evaluation examples merged through
 [stack #7](https://github.com/adamtasteslikegood/chatcomp_messaging_utility/stack/7).
 [PR #8](https://github.com/adamtasteslikegood/chatcomp_messaging_utility/pull/8)
 adds [offline transforms and local stdio tools](../docs/transcript-tools.md)
-on top of `6e7cede`. Review only. The public head `52ce837` includes four root
-Markdown additions. ~~Local examples are untracked~~ was true before the push.
-Keep review fixtures synthetic. The suite passes without these additions. Check
-provider error handling and review completion before publishing a new revision.
-No cleanup, upload or merge was performed.
+on top of `6e7cede`. The four supporting files have been archived locally and
+removed from the proposed merge. Keep new conversations out of Git unless the
+maintainer explicitly selects them for publication. Use synthetic fixtures in tests.
 
 ## Project state
 
@@ -26,4 +24,5 @@ No cleanup, upload or merge was performed.
   loopback and the real stdio SDK. Live model performance remains unverified.
 - The [short queue](TODO.md) flags the pending history addition decision.
 
-**Next action** Confirm the archive and publication scope for the four supporting files before updating #8.
+**Next action** Check #8's current state before resuming. Merge only after passing
+checks and independent review. After merge, consult the [project TODO](../TODO.md).

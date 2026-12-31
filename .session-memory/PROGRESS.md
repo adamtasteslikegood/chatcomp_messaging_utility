@@ -1,5 +1,17 @@
 # Progress
 
+## 2026-12-30 — PR #8 merge preparation
+
+- The maintainer authorized merging [#8](https://github.com/adamtasteslikegood/chatcomp_messaging_utility/pull/8)
+  after regression tests, passing CI and independent review. Archived and verified
+  all four supporting files locally. Exclude them from the final tree and use a
+  squash merge so earlier feature commits stay out of main's ancestry.
+- Added fresh-process loopback tests for concise diagnostics and a single complete
+  answer before approval. The tests reproduced the review findings on the original code.
+- Bound MCP child diagnostics to the current stderr after a focused test exposed a
+  closed handle on the second invocation. Both stdio cases pass together. Ruff and
+  109 tests passed locally on Python 3.12–3.15 with 91% configured coverage.
+
 ## 2026-12-30 — Review of public transcript changes
 
 - [#6](https://github.com/adamtasteslikegood/chatcomp_messaging_utility/pull/6)
@@ -7,7 +19,7 @@
   The 24 indexed exports remain on main. A removed working file remains in the source
   branch history. A clean final diff does not establish erasure.
 - [#8](https://github.com/adamtasteslikegood/chatcomp_messaging_utility/pull/8)
-  is open at `52ce837` with 16 successful checks and no comments, reviews or threads.
+  was reviewed at `52ce837` with 16 successful checks and no comments, reviews or threads.
   Main has no active protection. No feature or test references to the four added
   root Markdown filenames were found. Assess publication separately from CI.
 - Isolated copies without the four additions or existing exports passed Ruff lint and

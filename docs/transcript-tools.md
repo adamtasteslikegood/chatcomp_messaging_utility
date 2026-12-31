@@ -116,8 +116,11 @@ chatcomp transcript blocks history.md --role assistant --index 1 |
 
 The final filter passes only approved code to stdout. A model must return a JSON
 object containing `status` (`approved`, `needs_fix` or `reject`) and an `issues` array
-whose entries have `severity` and `description`. Critical or major findings override
-approval. A failed request, malformed response or duplicate field also yields `hold`.
+whose entries have `severity` and `description`. Approval requires exactly one assistant
+text response with `finish_reason: "stop"`, no refusal and no tool or function calls.
+Missing completion metadata, interrupted or filtered output, conflicting answers,
+malformed JSON, duplicate fields and critical or major findings yield `hold`.
+A failed request also yields `hold` and exit code 1, with a brief diagnostic on stderr.
 Keep the complete JSON result for a review ledger. An external orchestrator can request
 a revision, cap review rounds and decide what happens next. This command never applies
 a patch, opens a PR or changes the model's inference settings.

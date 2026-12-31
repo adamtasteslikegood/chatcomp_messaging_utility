@@ -28,6 +28,7 @@ class Reply:
     chunks: list[Content] = field(default_factory=list)
     calls: list[dict] = field(default_factory=list)
     usage: Any = None
+    complete_text: bool = False
 
     @property
     def text(self):
@@ -48,12 +49,24 @@ class Reply:
     def read_message(self, response):
         self.usage = getattr(response, "usage", None)
         if response.choices:
-            message = response.choices[0].message
+            choice = response.choices[0]
+            message = choice.message
             if message.content:
                 self.chunks.append(message.content)
             self.calls = [
                 call.model_dump(exclude_none=True) for call in getattr(message, "tool_calls", None) or []
             ]
+            # Only the single, final text response can be used as a review decision.
+            # Other clients can still display partial text and process tool calls.
+            self.complete_text = (
+                len(response.choices) == 1
+                and getattr(choice, "finish_reason", None) == "stop"
+                and getattr(message, "role", None) == "assistant"
+                and isinstance(message.content, str)
+                and getattr(message, "refusal", None) is None
+                and getattr(message, "function_call", None) is None
+                and not self.calls
+            )
 
 
 async def _send(client, request, url=None):
@@ -139,11 +152,13 @@ async def complete(
         raise
     except Exception as error:  # noqa: BLE001 - preserve the conversation on provider failure
         metrics.error = type(error).__name__
-        logger.error("Request failed (%s) after %d ms", metrics.error, metrics._elapsed(), exc_info=True)
+        # Provider exceptions can include the request and response bodies. Keep
+        # them off the log record even when no session formatter is attached.
+        logger.error("Request failed (%s) after %d ms", metrics.error, metrics._elapsed())
     try:
         metrics.finish(messages, reply.text or str(reply.calls or ""), reply.usage)
     except (TypeError, ValueError, ArithmeticError):
-        logger.warning("Cannot calculate token metrics", exc_info=True)
+        logger.warning("Cannot calculate token metrics")
     return reply
 
 
